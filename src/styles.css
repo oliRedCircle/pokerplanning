@@ -1,0 +1,177 @@
+:root {
+  --bg: #0f172a;
+  --panel: #111827;
+  --card: #1f2937;
+  --card-focus: #374151;
+  --text: #e5e7eb;
+  --accent: #60a5fa;
+  --accent-weak: #93c5fd33;
+}
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, "Noto Sans", "Apple Color Emoji", "Segoe UI Emoji"; }
+
+.container { max-width: 960px; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; min-height: 100%; gap: 16px; }
+.header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.header h1 { font-size: 1.25rem; margin: 0; }
+.clear { background: transparent; border: 1px solid var(--accent); color: var(--text); padding: 8px 12px; border-radius: 8px; cursor: pointer; }
+.clear:hover { background: var(--accent-weak); }
+
+.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: stretch; }
+@media (min-width: 768px) { .grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+
+.card { display: inline-flex; align-items: center; justify-content: center; padding: 20px; border-radius: 12px; border: 1px solid #2b3443; background: var(--card); color: var(--text); font-weight: 700; font-size: 1.25rem; min-height: 96px; cursor: pointer; outline: none; }
+.card:hover { border-color: var(--accent); }
+.card.focused { background: var(--card-focus); box-shadow: 0 0 0 3px var(--accent-weak); }
+.card.selected { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-weak); }
+.label { pointer-events: none; }
+
+.footer { margin-top: auto; padding-top: 12px; border-top: 1px solid #253040; opacity: 0.9; }
+
+.join { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.join input[type="text"], .join input:not([type]) { padding: 8px 10px; border-radius: 8px; border: 1px solid #2b3443; background: var(--panel); color: var(--text); }
+.join button { background: transparent; border: 1px solid var(--accent); color: var(--text); padding: 8px 12px; border-radius: 8px; cursor: pointer; }
+.avatar { border: 1px solid #2b3443; background: var(--panel); color: var(--text); padding: 6px 8px; border-radius: 8px; line-height: 1; cursor: pointer; }
+.avatar.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-weak); }
+
+.table-wrap { position: relative; height: 560px; margin-top: 12px; display: flex; align-items: center; justify-content: center; }
+.table { position: absolute; width: 520px; height: 320px; background: radial-gradient(ellipse at center, #0b6b4f 0%, #0b3b2f 70%); border-radius: 50% / 40%; border: 6px solid #2b3443; box-shadow: inset 0 0 60px #06251b; }
+.donut { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+
+.seat, .observer { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.seat.voted .avatar-bubble { box-shadow: 0 0 0 3px var(--accent-weak); }
+.seat:not(.voted) .avatar-bubble::before { content: ""; position: absolute; inset: -6px; border-radius: 999px; box-shadow: 0 0 0 0 var(--accent-weak); animation: voted-pulse 2400ms ease-out infinite; }
+.seat.voted .avatar-bubble::after { content: "✓"; position: absolute; right: -4px; bottom: -4px; width: 16px; height: 16px; border-radius: 999px; background: var(--accent); color: #0b2433; font-weight: 900; font-size: 12px; display: grid; place-items: center; border: 2px solid #0b2433; }
+.seat.highlight .avatar-bubble, .observer.highlight .avatar-bubble { box-shadow: 0 0 0 3px #f59e0b88; }
+.avatar-bubble { position: relative; width: 48px; height: 48px; border-radius: 999px; background: #0b2433; border: 2px solid #2b3443; display: grid; place-items: center; font-size: 24px; cursor: pointer; user-select: none; }
+.avatar-bubble.small { width: 36px; height: 36px; font-size: 18px; opacity: 0.8; }
+.seat-name { font-size: 12px; opacity: 0.9; }
+
+.pile { position: absolute; width: 160px; height: 160px; left: 50%; top: 50%; transform: translate(-50%, -50%); perspective: 800px; }
+.pile-card { position: absolute; left: 50%; top: 50%; width: 64px; height: 88px; transform-style: preserve-3d; transition: transform 400ms ease; animation: drop 250ms ease-out; }
+.card-face { position: absolute; width: 100%; height: 100%; backface-visibility: hidden; display: grid; place-items: center; border-radius: 8px; border: 1px solid #2b3443; font-weight: 800; }
+.card-back { background:#111827; color:#93c5fd; }
+.card-front { background:#1f2937; color:var(--text); transform: rotateY(180deg); }
+.pile-card.highlight .card-face { border-color: #f59e0b; box-shadow: 0 0 0 3px #f59e0b55; }
+
+@keyframes drop { from { opacity: 0; transform: translate(-50%, -70%) scale(0.9); } to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
+
+@keyframes voted-pulse {
+  0% { box-shadow: 0 0 0 0 var(--accent-weak); }
+  70% { box-shadow: 0 0 0 10px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+
+.selector { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(72px, 1fr); gap: 8px; margin-top: 16px; overflow-x: auto; padding-bottom: 8px; }
+.selector .card { min-height: 72px; }
+
+/* Projectiles */
+/* .projectiles { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; }
+.projectile { position: absolute; width: 32px; height: 32px; display: grid; place-items: center; animation: projectile-flight 2600ms ease-in-out forwards; transform-origin: center; }
+.projectile.emoji .emoji-glyph { font-size: 28px; filter: drop-shadow(0 2px 6px #0008); } */
+
+/* @keyframes projectile-flight {
+  0% { transform: translate(-50%, -50%) translate(var(--x0), var(--y0)) rotate(var(--theta1)) scale(0.9); opacity: 0.95; }
+  50% { transform: translate(-50%, -50%) translate(var(--xm), var(--ym)) rotate(var(--theta1)) scale(1.1); opacity: 0.95; }
+  /* impact and bounce */
+/*  60% { transform: translate(-50%, -50%) translate(calc(var(--x1) * 0.94), calc(var(--y1) * 0.94)) rotate(var(--theta2)) scale(1.02); opacity: 0.95; }
+  70% { transform: translate(-50%, -50%) translate(calc(var(--x1) * 1.04), calc(var(--y1) * 1.04)) rotate(var(--theta2)) scale(0.96); opacity: 0.95; }
+  76% { transform: translate(-50%, -50%) translate(var(--x1), var(--y1)) rotate(var(--theta2)) scale(1); opacity: 0.95; }
+  90% { opacity: 0.95; }
+  100% { transform: translate(-50%, -50%) translate(var(--x1), calc(var(--y1) + 280px)) rotate(var(--fallRot)) scale(0.9); opacity: 0; }
+} */
+
+.projectiles {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+    z-index: 100;
+    /* S'assurer qu'ils passent dessus */
+}
+
+.projectile {
+    position: absolute;
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    transform-origin: center;
+    /* On utilise linear ici car on gère les accélérations via cubic-bezier dans les keyframes */
+    animation: projectile-hit-bounce 2000ms linear forwards;
+}
+
+.projectile.emoji .emoji-glyph {
+    font-size: 28px;
+    /* Petite ombre pour la profondeur */
+    filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.3));
+}
+
+@keyframes projectile-hit-bounce {
+    /* --- PHASE 1 : LE VOL --- */
+
+    /* Départ (x0) */
+    0% {
+        transform: translate(-50%, -50%) translate(var(--x0), var(--y0)) rotate(var(--theta1)) scale(0.5);
+        opacity: 0;
+        /* Démarrage rapide */
+        animation-timing-function: ease-out;
+    }
+
+    /* Apparition complète en début de course */
+    10% {
+        opacity: 1;
+    }
+
+    /* Point intermédiaire (xm) : Sommet de l'arche */
+    30% {
+        transform: translate(-50%, -50%) translate(var(--xm), var(--ym)) rotate(var(--theta1)) scale(1.1);
+        /* La gravité commence à tirer, on accélère vers la cible */
+        animation-timing-function: ease-in;
+    }
+
+    /* --- PHASE 2 : L'IMPACT --- */
+
+    /* Contact avec la cible (x1) - Juste avant le choc */
+    48% {
+        transform: translate(-50%, -50%) translate(var(--x1), var(--y1)) rotate(var(--theta2)) scale(1);
+    }
+
+    /* Le CRASH (Squash effect) 
+     Le projectile s'écrase sur la cible (plus large, moins haut)
+     C'est ce qui donne la sensation de poids */
+    50% {
+        transform: translate(-50%, -50%) translate(var(--x1), var(--y1)) rotate(var(--theta2)) scale(1.4, 0.6);
+        opacity: 1;
+        /* Rebond élastique immédiat */
+        animation-timing-function: ease-out;
+    }
+
+    /* --- PHASE 3 : LE REBOND (Vers le côté de départ & Haut) --- */
+
+    /* Sommet du rebond 
+     FORMULE MAGIQUE : calc(var(--x1) + (var(--x0) - var(--x1)) * 0.2)
+     Cela calcule un point situé à 20% du chemin du retour vers l'expéditeur.
+     On monte aussi de 150px vers le haut.
+  */
+    70% {
+        transform: translate(-50%, -50%) translate(calc(var(--x1) + (var(--x0) - var(--x1)) * 0.2), calc(var(--y1) - 150px)) rotate(calc(var(--theta2) - 180deg))
+            /* Début de rotation inverse */
+            scale(1);
+        /* Chute libre : commence doucement en haut, finit très vite en bas */
+        animation-timing-function: cubic-bezier(0.75, 0.05, 0.85, 0.05);
+    }
+
+    /* --- PHASE 4 : LA CHUTE --- */
+
+    /* Fin de course : Tombe très bas tout en continuant légèrement le mouvement latéral */
+    100% {
+        transform: translate(-50%, -50%) translate(calc(var(--x1) + (var(--x0) - var(--x1)) * 0.25), calc(var(--y1) + 400px)) rotate(calc(var(--theta2) - 720deg))
+            /* Rotation très forte (2 tours) */
+            scale(0.8);
+        opacity: 0;
+    }
+}

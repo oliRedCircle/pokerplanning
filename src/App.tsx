@@ -18,7 +18,8 @@ const DEFAULT_VALUES = [
 
 
 export function App() {
-    const WS_URL = (import.meta as any).env.VITE_WS_URL || 'ws://localhost:5174'
+    const WS_URL =
+        (import.meta as any).env.VITE_WS_URL || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`
     const roomRef = useRef<StateMessage | null>(null)
     const onEventRef = useRef<(e: ServerEvent) => void>(() => { })
     const [client] = useState(() =>

@@ -1,5 +1,9 @@
 import { WebSocketServer, WebSocket } from 'ws'
 import { randomUUID } from 'node:crypto'
+import http from 'node:http'
+import path from 'node:path'
+import fs from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
 type Role = 'voter' | 'observer'
 type Avatar = string // emoji or id
@@ -159,9 +163,54 @@ function maybeAutoReveal(room: Room) {
 }
 
 const PORT = Number(process.env.PORT || 5174)
-const server = new WebSocketServer({ port: PORT })
 
-server.on('connection', (socket) => {
+// Serve built static files (dist) and attach WS on the same port
+// __dirname is not available in ESM; derive from import.meta.url
+const __filename = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(__filename)
+const distRoot = path.resolve(__dirname, '../dist')
+const httpServer = http.createServer((req, res) => {
+    try {
+        const urlPath = (req.url || '/').split('?')[0]
+        let filePath = path.join(distRoot, urlPath === '/' ? '/index.html' : urlPath)
+        // Prevent directory traversal
+        if (!filePath.startsWith(distRoot)) filePath = path.join(distRoot, '/index.html')
+
+        const ext = path.extname(filePath).toLowerCase()
+        const type =
+            ext === '.html' ? 'text/html' :
+                ext === '.js' ? 'application/javascript' :
+                    ext === '.css' ? 'text/css' :
+                        ext === '.svg' ? 'image/svg+xml' :
+                            ext === '.json' ? 'application/json' :
+                                'application/octet-stream'
+
+        fs.stat(filePath, (err, stat) => {
+            // SPA fallback: serve index.html for unknown routes
+            if (err || !stat.isFile()) {
+                const index = path.join(distRoot, '/index.html')
+                fs.readFile(index, (e2, buf) => {
+                    if (e2) { res.writeHead(500); res.end('Server error'); return }
+                    res.writeHead(200, { 'Content-Type': 'text/html' })
+                    res.end(buf)
+                })
+                return
+            }
+            fs.readFile(filePath, (e3, buf) => {
+                if (e3) { res.writeHead(500); res.end('Server error'); return }
+                res.writeHead(200, { 'Content-Type': type })
+                res.end(buf)
+            })
+        })
+    } catch {
+        res.writeHead(500)
+        res.end('Server error')
+    }
+})
+
+const wss = new WebSocketServer({ server: httpServer })
+
+wss.on('connection', (socket) => {
     let client: Client | undefined
         ; (socket as any).isAlive = true
     socket.on('pong', () => {
@@ -206,7 +255,7 @@ server.on('connection', (socket) => {
 // Heartbeat: disconnect clients that do not respond to ping
 const HEARTBEAT_MS = 30000
 setInterval(() => {
-    server.clients?.forEach((ws) => {
+    wss.clients?.forEach((ws) => {
         const alive = (ws as any).isAlive
         if (!alive) {
             try { ws.terminate() } catch { }
@@ -218,4 +267,6 @@ setInterval(() => {
 }, HEARTBEAT_MS)
 
 /* eslint-disable no-console */
-console.log(`[ws] server listening on ws://localhost:${PORT}`)
+httpServer.listen(PORT, () => {
+    console.log(`[http+ws] server listening on http://localhost:${PORT}`)
+})

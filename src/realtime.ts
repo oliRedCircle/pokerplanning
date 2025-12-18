@@ -25,6 +25,7 @@ export type ServerEvent =
 export type ClientApi = {
     join(params: { room: string; name: string; role: Role; avatar?: Avatar }): void
     vote(value: string): void
+    withdraw(): void
     setRole(role: Role): void
     setAutoReveal(v: boolean): void
     throwAt(targetId: string, emoji: string): void
@@ -62,6 +63,9 @@ export function createClient(wsUrl: string, onState: StateListener, onEvent: Eve
         },
         vote(value) {
             send({ type: 'vote', value })
+        },
+        withdraw() {
+            send({ type: 'withdraw' })
         },
         setRole(role) {
             send({ type: 'set-role', role })

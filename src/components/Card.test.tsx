@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Card } from './Card'
+import { describe, expect, it, vi } from 'vitest'
 
 describe('Card', () => {
     it('renders label and toggles selection via click', async () => {

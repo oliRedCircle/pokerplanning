@@ -53,7 +53,10 @@ export function App() {
         },
         [client, values]
     )
-    const onClear = useCallback(() => setSelectedIndex(null), [])
+    const onClear = useCallback(() => {
+        setSelectedIndex(null)
+        client.withdraw()
+    }, [client])
 
     const joined = !!roomState
     const participants: Participant[] = roomState?.participants ?? []
@@ -89,7 +92,7 @@ export function App() {
         const x0 = fromLeft ? -420 : 420
         const y0 = Math.floor(Math.random() * 240 - 120)
         // Mid point for a nice arc
-        const xm = (x0 + x1) / 2 + (fromLeft ? 80 : -80)
+        const xm = (x0 + x1) / 2 + Math.floor(Math.random() * 80 * (fromLeft ? -1 : 1))
         const ym = Math.min(y0, y1) - 120
         const theta1 = deg(Math.atan2(ym - y0, xm - x0))
         const theta2 = deg(Math.atan2(y1 - ym, x1 - xm))
@@ -174,6 +177,7 @@ export function App() {
                                 className={`avatar${joinParams.avatar === av ? ' selected' : ''}`}
                                 onClick={() => setJoinParams({ ...joinParams, avatar: av as Avatar })}
                                 aria-label={`Avatar ${av}`}
+                                aria-selected={joinParams.avatar === av}
                             >
                                 {av}
                             </button>

@@ -28,6 +28,7 @@ type Room = {
 type ClientMessage =
     | { type: 'join'; room: string; name: string; role: Role; avatar?: Avatar }
     | { type: 'vote'; value: string }
+    | { type: 'withdraw' }
     | { type: 'set-role'; role: Role }
     | { type: 'set-auto-reveal'; value: boolean }
     | { type: 'reveal' }
@@ -114,6 +115,14 @@ function handleMessage(room: Room, client: Client, raw: string) {
         case 'set-role': {
             client.role = msg.role
             if (msg.role === 'observer') room.votes.delete(client.id)
+            maybeAutoReveal(room)
+            broadcast(room)
+            break
+        }
+        case 'withdraw': {
+            // Remove this client's vote (withdraw the card)
+            room.votes.delete(client.id)
+            // Do not auto-unreveal; just broadcast current state
             maybeAutoReveal(room)
             broadcast(room)
             break

@@ -29,7 +29,9 @@ type ClientMessage =
     | { type: 'join'; room: string; name: string; role: Role; avatar?: Avatar }
     | { type: 'vote'; value: string }
     | { type: 'withdraw' }
+    | { type: 'bubble'; kind: 'speech' | 'thought'; text: string }
     | { type: 'set-role'; role: Role }
+    | { type: 'set-avatar'; avatar: Avatar }
     | { type: 'set-auto-reveal'; value: boolean }
     | { type: 'reveal' }
     | { type: 'clear-all' }
@@ -56,6 +58,7 @@ type ServerMessage =
     }
     | { type: 'error'; message: string }
     | { type: 'click-user'; targetId: string; emoji: string }
+    | { type: 'bubble'; senderId: string; kind: 'speech' | 'thought'; text: string }
 
 const rooms = new Map<string, Room>()
 
@@ -119,6 +122,11 @@ function handleMessage(room: Room, client: Client, raw: string) {
             broadcast(room)
             break
         }
+        case 'set-avatar': {
+            client.avatar = String(msg.avatar || '🙂')
+            broadcast(room)
+            break
+        }
         case 'withdraw': {
             // Remove this client's vote (withdraw the card)
             room.votes.delete(client.id)
@@ -157,6 +165,14 @@ function handleMessage(room: Room, client: Client, raw: string) {
             }
             break
         }
+        case 'bubble': {
+            const text = String(msg.text || '').slice(0, 150)
+            const kind = msg.kind === 'thought' ? 'thought' : 'speech'
+            for (const c of room.clients.values()) {
+                safeSend(c.socket, { type: 'bubble', senderId: client.id, kind, text })
+            }
+            break
+        }
         case 'join':
             // Handled on initial connection; ignore duplicates
             break
@@ -181,6 +197,13 @@ const distRoot = path.resolve(__dirname, '../dist')
 const httpServer = http.createServer((req, res) => {
     try {
         const urlPath = (req.url || '/').split('?')[0]
+        if (urlPath === '/api/rooms') {
+            const list = Array.from(rooms.values()).map((r) => ({ id: r.id, count: r.clients.size }))
+            const body = JSON.stringify(list)
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' })
+            res.end(body)
+            return
+        }
         let filePath = path.join(distRoot, urlPath === '/' ? '/index.html' : urlPath)
         // Prevent directory traversal
         if (!filePath.startsWith(distRoot)) filePath = path.join(distRoot, '/index.html')
@@ -219,7 +242,7 @@ const httpServer = http.createServer((req, res) => {
 
 const wss = new WebSocketServer({ server: httpServer })
 
-wss.on('connection', (socket) => {
+wss.on('connection', (socket: any) => {
     let client: Client | undefined
         ; (socket as any).isAlive = true
     socket.on('pong', () => {
@@ -264,7 +287,7 @@ wss.on('connection', (socket) => {
 // Heartbeat: disconnect clients that do not respond to ping
 const HEARTBEAT_MS = 30000
 setInterval(() => {
-    wss.clients?.forEach((ws) => {
+    wss.clients?.forEach((ws: any) => {
         const alive = (ws as any).isAlive
         if (!alive) {
             try { ws.terminate() } catch { }

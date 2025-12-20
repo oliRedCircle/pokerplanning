@@ -21,12 +21,15 @@ export type StateMessage = {
 
 export type ServerEvent =
     | { type: 'click-user'; targetId: string; emoji: string }
+    | { type: 'bubble'; senderId: string; kind: 'speech' | 'thought'; text: string }
 
 export type ClientApi = {
     join(params: { room: string; name: string; role: Role; avatar?: Avatar }): void
     vote(value: string): void
     withdraw(): void
+    sendBubble(kind: 'speech' | 'thought', text: string): void
     setRole(role: Role): void
+    setAvatar(avatar: Avatar): void
     setAutoReveal(v: boolean): void
     throwAt(targetId: string, emoji: string): void
     reveal(): void
@@ -56,7 +59,7 @@ export function createClient(wsUrl: string, onState: StateListener, onEvent: Eve
                 try {
                     const data = JSON.parse(String(e.data))
                     if (data?.type === 'state') onState(data as StateMessage)
-                    else if (data?.type === 'click-user') onEvent(data as ServerEvent)
+                    else if (data?.type === 'click-user' || data?.type === 'bubble') onEvent(data as ServerEvent)
                 } catch { }
             })
             ws.addEventListener('close', () => { })
@@ -67,8 +70,15 @@ export function createClient(wsUrl: string, onState: StateListener, onEvent: Eve
         withdraw() {
             send({ type: 'withdraw' })
         },
+        sendBubble(kind, text) {
+            const t = String(text || '').slice(0, 150)
+            send({ type: 'bubble', kind, text: t })
+        },
         setRole(role) {
             send({ type: 'set-role', role })
+        },
+        setAvatar(avatar) {
+            send({ type: 'set-avatar', avatar })
         },
         throwAt(targetId, emoji) {
             send({ type: 'click-user', targetId, emoji })

@@ -37,14 +37,15 @@ export function App() {
     )
 
     const [roomState, setRoomState] = useState<StateMessage | null>(null)
-    const [joinParams, setJoinParams] = useState({
-        room: 'demo',
-        name: 'Guest',
-        role: 'voter' as Role,
-        avatar: '🙂' as Avatar
+    const [joinParams, setJoinParams] = useState(() => {
+        const name = localStorage.getItem('pp.name') || 'Guest'
+        const avatar = (localStorage.getItem('pp.avatar') as Avatar) || '🙂'
+        const room = localStorage.getItem('pp.room') || 'demo'
+        return { room, name, role: 'voter' as Role, avatar }
     })
     const values = useMemo(() => DEFAULT_VALUES, [])
     const [selectedIndex, setSelectedIndex] = useState<number | null>(null)
+    const icon = useMemo(() => (Math.floor(Math.random() * 5) + 1), [])
 
     const onSelect = useCallback(
         (idx: number) => {
@@ -63,33 +64,44 @@ export function App() {
     const voters = participants.filter((p) => p.role === 'voter')
     const observers = participants.filter((p) => p.role === 'observer')
 
+    // Elliptical layout axes (semi-major a, semi-minor b) relative to table center
+    // Table is ~600x360 (aTable=300, bTable=180). Place seats outside that ellipse.
+    const A_VOTERS = 340
+    const B_VOTERS = 220
+    const A_OBSERVERS = 420
+    const B_OBSERVERS = 300
+
     const votedCount = voters.filter((v) => v.hasVoted).length
     const votePct = voters.length ? Math.round((votedCount / voters.length) * 100) : 0
 
     const [hoveredId, setHoveredId] = useState<string | null>(null)
     type Proj = { id: string; emoji: string; x0: number; y0: number; xm: number; ym: number; x1: number; y1: number; theta1: number; theta2: number; fallRot: number }
     const [projectiles, setProjectiles] = useState<Proj[]>([])
+    type BubbleKind = 'speech' | 'thought'
+    type Bubble = { id: string; kind: BubbleKind; text: string }
+    const [bubbles, setBubbles] = useState<Record<string, Bubble>>({})
+    const [bubbleText, setBubbleText] = useState<string>('')
     type Theme = 'sparkles' | 'love' | 'fun' | 'office' | 'nature' | 'party' | 'food' | 'sports'
     const [projTheme, setProjTheme] = useState<Theme>('sparkles')
-    const [useViewerTheme, setUseViewerTheme] = useState<boolean>(false)
+    const THEME_SETS: Record<Theme, string[]> = {
+        sparkles: ['✨', '💫', '⭐', '🌟', '⚡', '🌠'],
+        love: ['❤️', '💖', '💘', '💗', '💝', '💕'],
+        fun: ['🎯', '🪄', '🎈', '🛸', '🍕', '🧸', '🎉'],
+        office: ['📌', '📎', '📄', '✏️', '📊', '📐'],
+        nature: ['🌿', '🌸', '🍃', '🌼', '🍀', '🌞'],
+        party: ['🎉', '🎊', '🎆', '🎇', '🪅', '🪩'],
+        food: ['🍕', '🍔', '🍟', '🍩', '🍪', '🍎'],
+        sports: ['⚽', '🏀', '🏈', '🎾', '🏓', '🥏']
+    }
+    // Projectiles always render with the sender's theme (no viewer override)
     const emojiFromTheme = useCallback((t: Theme) => {
-        const sets: Record<Theme, string[]> = {
-            sparkles: ['✨', '💫', '⭐', '🌟', '⚡', '🌠'],
-            love: ['❤️', '💖', '💘', '💗', '💝', '💕'],
-            fun: ['🎯', '🪄', '🎈', '🛸', '🍕', '🧸', '🎉'],
-            office: ['📌', '📎', '📄', '✏️', '📊', '📐'],
-            nature: ['🌿', '🌸', '🍃', '🌼', '🍀', '🌞'],
-            party: ['🎉', '🎊', '🎆', '🎇', '🪅', '🪩'],
-            food: ['🍕', '🍔', '🍟', '🍩', '🍪', '🍎'],
-            sports: ['⚽', '🏀', '🏈', '🎾', '🏓', '🥏']
-        }
-        const arr = sets[t]
+        const arr = THEME_SETS[t]
         return arr[Math.floor(Math.random() * arr.length)]
     }, [])
     const deg = (r: number) => (r * 180) / Math.PI
     const launchAt = useCallback((x1: number, y1: number, forcedEmoji?: string) => {
         const fromLeft = Math.random() < 0.5
-        const x0 = fromLeft ? -420 : 420
+        const x0 = fromLeft ? -620 : 620
         const y0 = Math.floor(Math.random() * 240 - 120)
         // Mid point for a nice arc
         const xm = (x0 + x1) / 2 + Math.floor(Math.random() * 80 * (fromLeft ? -1 : 1))
@@ -107,8 +119,6 @@ export function App() {
 
 
     const coordFor = useCallback((id: string): { x: number; y: number } | null => {
-        const rV = 220
-        const rO = 320
         const room = roomRef.current
         const parts = room?.participants || []
         const vs = parts.filter((p: Participant) => p.role === 'voter')
@@ -116,26 +126,115 @@ export function App() {
         const vIndex = vs.findIndex((p: Participant) => p.id === id)
         if (vIndex >= 0 && vs.length) {
             const angle = (vIndex / vs.length) * Math.PI * 2
-            return { x: Math.cos(angle) * rV, y: Math.sin(angle) * rV }
+            return { x: Math.cos(angle) * A_VOTERS, y: Math.sin(angle) * B_VOTERS }
         }
         const oIndex = os.findIndex((p: Participant) => p.id === id)
         if (oIndex >= 0 && os.length) {
             const angle = (oIndex / os.length) * Math.PI * 2
-            return { x: Math.cos(angle) * rO, y: Math.sin(angle) * rO }
+            return { x: Math.cos(angle) * A_OBSERVERS, y: Math.sin(angle) * B_OBSERVERS }
         }
         return null
     }, [])
 
-    // Keep onEvent handler in sync with latest theme/rendering preference
+    // Sync click-user handler to latest callbacks
     useEffect(() => {
         onEventRef.current = (e: ServerEvent) => {
             if (e.type !== 'click-user') return
             const pos = coordFor(e.targetId)
             if (!pos) return
-            // If viewer preference is on, ignore sender emoji and use local theme
-            launchAt(pos.x, pos.y, useViewerTheme ? undefined : e.emoji)
+            launchAt(pos.x, pos.y, e.emoji)
         }
-    }, [coordFor, launchAt, useViewerTheme])
+    }, [coordFor, launchAt])
+
+    // Bubble events: show near sender's avatar for a few seconds
+    useEffect(() => {
+        const handler = (e: ServerEvent) => {
+            if (e.type !== 'bubble') return
+            const id = Math.random().toString(36).slice(2)
+            setBubbles((prev) => ({ ...prev, [e.senderId]: { id, kind: e.kind as BubbleKind, text: e.text } }))
+            setTimeout(() => {
+                setBubbles((prev) => {
+                    const cur = prev[e.senderId]
+                    if (!cur || cur.id !== id) return prev
+                    const next = { ...prev }
+                    delete next[e.senderId]
+                    return next
+                })
+            }, 7000)
+        }
+        const prev = onEventRef.current
+        onEventRef.current = (ev: ServerEvent) => {
+            // route both click-user and bubble
+            if (ev.type === 'click-user') {
+                const pos = coordFor(ev.targetId)
+                if (pos) launchAt(pos.x, pos.y, ev.emoji)
+                return
+            }
+            handler(ev)
+        }
+        return () => { onEventRef.current = prev }
+    }, [coordFor, launchAt])
+
+    // Persist name, avatar, room as user changes them on join screen
+    useEffect(() => { localStorage.setItem('pp.name', joinParams.name) }, [joinParams.name])
+    useEffect(() => { localStorage.setItem('pp.avatar', joinParams.avatar) }, [joinParams.avatar])
+    useEffect(() => { localStorage.setItem('pp.room', joinParams.room) }, [joinParams.room])
+
+    // Active rooms list from server, fallback to recent-history in localStorage
+    const [activeRooms, setActiveRooms] = useState<{ id: string; count: number }[]>([])
+    useEffect(() => {
+        if (joined) return
+        let alive = true
+        async function load() {
+            try {
+                const res = await fetch('/api/rooms', { cache: 'no-store' })
+                if (!res.ok) throw new Error('http')
+                const data = (await res.json()) as { id: string; count: number }[]
+                if (alive) setActiveRooms(data)
+            } catch {
+                // Fallback to recent rooms from localStorage
+                const rec = JSON.parse(localStorage.getItem('pp.recentRooms') || '[]') as string[]
+                if (alive) setActiveRooms(rec.map((id) => ({ id, count: 0 })))
+            }
+        }
+        load()
+        const t = setInterval(load, 5000)
+        return () => { alive = false; clearInterval(t) }
+    }, [joined])
+
+    // Also refresh active rooms on the poker page (when joined)
+    useEffect(() => {
+        if (!joined) return
+        let alive = true
+        async function load() {
+            try {
+                const res = await fetch('/api/rooms', { cache: 'no-store' })
+                if (!res.ok) throw new Error('http')
+                const data = (await res.json()) as { id: string; count: number }[]
+                if (alive) setActiveRooms(data)
+            } catch {
+                // Do not overwrite with fallback while joined; keep last known list
+            }
+        }
+        // Immediate refresh when page opens
+        load()
+        // Gentle polling while joined
+        const t = setInterval(load, 15000)
+        return () => { alive = false; clearInterval(t) }
+    }, [joined])
+
+    // Track recent rooms locally for quick-join fallback
+    useEffect(() => {
+        const id = roomState?.room
+        if (!id) return
+        try {
+            const arr = JSON.parse(localStorage.getItem('pp.recentRooms') || '[]') as string[]
+            const set = new Set(arr)
+            set.delete(id)
+            const next = [id, ...Array.from(set)].slice(0, 10)
+            localStorage.setItem('pp.recentRooms', JSON.stringify(next))
+        } catch { }
+    }, [roomState?.room])
 
     const join = useCallback(
         (e: React.FormEvent) => {
@@ -154,15 +253,15 @@ export function App() {
         return (
             <div className="container">
                 <header className="header">
-                    <h1>Planning Poker</h1>
+                    <h1><img src={`../dist/assets/icon${icon}.png`} style={{
+                        float: 'left',
+                        width: '32px',
+                        height: '32px',
+                        marginRight: '6px'
+                    }} /> Planning Poker</h1>
                 </header>
                 <form className="join" onSubmit={join}>
-                    <input
-                        aria-label="Room name"
-                        value={joinParams.room}
-                        onChange={(e) => setJoinParams({ ...joinParams, room: e.target.value })}
-                        placeholder="Room"
-                    />
+                    {/* Username first */}
                     <input
                         aria-label="Your name"
                         value={joinParams.name}
@@ -183,6 +282,33 @@ export function App() {
                             </button>
                         ))}
                     </div>
+                    {/* Active rooms quick-join */}
+                    {!!activeRooms.length && (
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            {activeRooms.map((r) => (
+                                <button
+                                    key={r.id}
+                                    type="button"
+                                    className="clear"
+                                    onClick={() => {
+                                        const params = { ...joinParams, room: r.id }
+                                        setJoinParams(params)
+                                        client.join(params)
+                                    }}
+                                    title={`${r.count || 0} active`}
+                                >
+                                    {r.id}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                    {/* Room name */}
+                    <input
+                        aria-label="Room name"
+                        value={joinParams.room}
+                        onChange={(e) => setJoinParams({ ...joinParams, room: e.target.value })}
+                        placeholder="Room"
+                    />
                     <label>
                         <input
                             type="checkbox"
@@ -202,8 +328,13 @@ export function App() {
     return (
         <div className="container">
             <header className="header">
-                <h1>Planning Poker</h1>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <h1><img src={`../dist/assets/icon${icon}.png`} style={{
+                    float: 'left',
+                    width: '32px',
+                    height: '32px',
+                    marginRight: '6px'
+                }} /> Planning Poker</h1>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                     <button className="clear" onClick={onClear} aria-label="Clear selection">
                         Clear
                     </button>
@@ -218,12 +349,11 @@ export function App() {
 
             <section className="table-wrap">
                 <div className="table" role="img" aria-label="Poker table" />
-                {/* Seats (voters) around the table */}
+                {/* Seats (voters) around the table on an ellipse */}
                 {voters.map((p, i) => {
                     const angle = (i / voters.length) * Math.PI * 2
-                    const r = 230
-                    const x = Math.cos(angle) * r
-                    const y = Math.sin(angle) * r
+                    const x = Math.cos(angle) * A_VOTERS
+                    const y = Math.sin(angle) * B_VOTERS
                     return (
                         <div
                             key={p.id}
@@ -240,17 +370,25 @@ export function App() {
                             >
                                 <span>{p.avatar}</span>
                             </div>
+                            {bubbles[p.id] && (
+                                <Bubble
+                                    kind={bubbles[p.id].kind}
+                                    text={bubbles[p.id].text}
+                                    angle={angle}
+                                    axisA={A_VOTERS}
+                                    axisB={B_VOTERS}
+                                />
+                            )}
                             <div className="seat-name">{p.name}</div>
                         </div>
                     )
                 })}
 
-                {/* Observers outer ring */}
+                {/* Observers outer ring (ellipse) */}
                 {observers.map((p, i) => {
                     const angle = (i / observers.length) * Math.PI * 2
-                    const r = 320
-                    const x = Math.cos(angle) * r
-                    const y = Math.sin(angle) * r
+                    const x = Math.cos(angle) * A_OBSERVERS
+                    const y = Math.sin(angle) * B_OBSERVERS
                     return (
                         <div
                             key={p.id}
@@ -262,6 +400,15 @@ export function App() {
                             <div className="avatar-bubble small" title={p.name}>
                                 <span>{p.avatar}</span>
                             </div>
+                            {bubbles[p.id] && (
+                                <Bubble
+                                    kind={bubbles[p.id].kind}
+                                    text={bubbles[p.id].text}
+                                    angle={angle}
+                                    axisA={A_OBSERVERS}
+                                    axisB={B_OBSERVERS}
+                                />
+                            )}
                         </div>
                     )
                 })}
@@ -336,9 +483,82 @@ export function App() {
                 ))}
             </div>
 
+            {/* Bubble input */}
+            <div className="bubble-input">
+                <textarea
+                    maxLength={150}
+                    value={bubbleText}
+                    onChange={(e) => setBubbleText(e.target.value)}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                            e.preventDefault()
+                            const t = bubbleText.trim()
+                            if (!t) return
+                            if (e.shiftKey) client.sendBubble('thought', t)
+                            else client.sendBubble('speech', t)
+                            setBubbleText('')
+                        }
+                    }}
+                    placeholder="Say something (max 150 chars)"
+                    aria-label="Message"
+                />
+                <div className="bubble-actions">
+                    <span className="char-count">{150 - bubbleText.length}</span>
+                    <button
+                        className="clear"
+                        onClick={() => { const t = bubbleText.trim(); if (t) { client.sendBubble('speech', t); setBubbleText('') } }}
+                        disabled={!bubbleText.trim()}
+                    >
+                        Speak
+                    </button>
+                    <button
+                        className="clear"
+                        onClick={() => { const t = bubbleText.trim(); if (t) { client.sendBubble('thought', t); setBubbleText('') } }}
+                        disabled={!bubbleText.trim()}
+                    >
+                        Think
+                    </button>
+                </div>
+            </div>
+
             <aside className="footer" aria-live="polite">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                    <strong>Room:</strong> {roomState?.room}
+                    {/* Move room and avatar dropdowns to footer */}
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        Room
+                        <select
+                            className="footer-select"
+                            value={roomState?.room || ''}
+                            onChange={(e) => {
+                                const nextRoom = e.target.value
+                                const params = { ...joinParams, room: nextRoom }
+                                setJoinParams(params)
+                                client.disconnect()
+                                client.join(params)
+                            }}
+                        >
+                            {[roomState?.room, ...activeRooms.map((r) => r.id)].filter(Boolean).filter((v, i, a) => a.indexOf(v!) === i).map((id) => (
+                                <option key={id} value={id!}>{id}</option>
+                            ))}
+                        </select>
+                    </label>
+                    <span>•</span>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        Avatar
+                        <select
+                            className="footer-select avatar-select"
+                            value={joinParams.avatar}
+                            onChange={(e) => {
+                                const av = e.target.value as Avatar
+                                setJoinParams((jp) => ({ ...jp, avatar: av }))
+                                client.setAvatar(av)
+                            }}
+                        >
+                            {['🙂', '😎', '🤖', '🐱', '🐶', '🦊', '🐼', '🐵', '🦄', '🐸', '🐯', '🐹', '🐰', '🐨', '🐷', '🐮', '🐔', '🐙', '🐝', '🦉', '🦋', '🐢'].map((av) => (
+                                <option key={av} value={av}>{av}</option>
+                            ))}
+                        </select>
+                    </label>
                     <span>•</span>
                     <strong>Revealed:</strong> {roomState?.revealed ? 'Yes' : 'No'}
                     <span>•</span>
@@ -353,20 +573,17 @@ export function App() {
                     <span>•</span>
                     <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                         Projectile theme
-                        <select value={projTheme} onChange={(e) => setProjTheme(e.target.value as Theme)}>
-                            <option value="sparkles">Sparkles</option>
-                            <option value="love">Love</option>
-                            <option value="fun">Fun</option>
-                            <option value="office">Office</option>
-                            <option value="nature">Nature</option>
-                            <option value="party">Party</option>
-                            <option value="food">Food</option>
-                            <option value="sports">Sports</option>
+                        <select
+                            className="footer-select"
+                            value={projTheme}
+                            onChange={(e) => setProjTheme(e.target.value as Theme)}
+                        >
+                            {(['sparkles', 'love', 'fun', 'office', 'nature', 'party', 'food', 'sports'] as Theme[]).map((t) => (
+                                <option key={t} value={t}>
+                                    {THEME_SETS[t][0]} {t.charAt(0).toUpperCase() + t.slice(1)}
+                                </option>
+                            ))}
                         </select>
-                    </label>
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <input type="checkbox" checked={useViewerTheme} onChange={(e) => setUseViewerTheme(e.target.checked)} />
-                        Render with my theme
                     </label>
                 </div>
             </aside>
@@ -427,4 +644,90 @@ function CenterDonut({ pct, revealed, values }: { pct: number; revealed: boolean
             </text>
         </svg>
     )
+}
+
+function Bubble({ kind, text, angle, axisA = 1, axisB = 1 }: { kind: 'speech' | 'thought'; text: string; angle: number; axisA?: number; axisB?: number }) {
+    const x = Math.cos(angle) * axisA
+    const y = Math.sin(angle) * axisB
+
+    let tailClass = ''
+    let style: React.CSSProperties = {}
+
+    // Distance logic:
+    // To overlap the avatar (r=24px), we need the tail to penetrate the avatar circle.
+    // The "gap" is the distance from seat center to bubble edge.
+    // Tail length is approx 20px. 
+    // If we want 8px overlap: Gap should be roughly AvatarRadius (24) + Tail (20) - Overlap (8) = 36px.
+    const gap = 85
+
+    if (Math.abs(y) > Math.abs(x)) {
+        if (y < 0) {
+            style = { bottom: `${gap}px`, left: '50%', transform: 'translateX(-50%)' }
+            tailClass = 'bottom'
+        } else {
+            style = { top: `${gap}px`, left: '50%', transform: 'translateX(-50%)' }
+            tailClass = 'top'
+        }
+    } else {
+        if (x < 0) {
+            style = { right: `${gap}px`, top: '50%', transform: 'translateY(-50%)' }
+            tailClass = 'right'
+        } else {
+            style = { left: `${gap}px`, top: '50%', transform: 'translateY(-50%)' }
+            tailClass = 'left'
+        }
+    }
+
+    return (
+        <div className={`bubble ${kind}`} style={style}>
+            <span className="bubble-text">{text}</span>
+            <SeamlessTail kind={kind} side={tailClass as any} />
+        </div>
+    )
+}
+
+function SeamlessTail({ kind, side }: { kind: 'speech' | 'thought'; side: 'top' | 'bottom' | 'left' | 'right' }) {
+    let svgStyle: React.CSSProperties = { position: 'absolute', overflow: 'visible', pointerEvents: 'none' };
+
+    // Path for a "horn" shape (curved triangle)
+    // Points from the bubble base down to the tip
+    const hornPath = "M -10 0 Q 0 0, 0 28 Q 10 4, 10 0 Z";
+
+    let shift: React.CSSProperties = {};
+
+    // Logic to position and rotate the horn based on the side of the bubble it's attached to
+    switch (side) {
+        case 'bottom':
+            shift = { bottom: '-29px', left: '50%', transform: 'translateX(-50%)' };
+            break;
+        case 'top':
+            shift = { top: '-29px', left: '50%', transform: 'translateX(-50%) rotate(180deg)' };
+            break;
+        case 'left':
+            shift = { left: '-22px', top: '50%', transform: 'translateY(-50%) rotate(90deg)' };
+            break;
+        case 'right':
+            shift = { right: '-22px', top: '50%', transform: 'translateY(-50%) rotate(-90deg)' };
+            break;
+    }
+
+    if (kind === 'thought') {
+        return (
+            <div style={{ ...svgStyle, ...shift }}>
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, transform: 'translateY(10px)' }}>
+                    <div style={{ width: 16, height: 16, borderRadius: '50%', background: 'white' }}></div>
+                    <div style={{ width: 10, height: 10, borderRadius: '50%', background: 'white', transform: 'translateX(-3px)' }}></div>
+                    <div style={{ width: 6, height: 6, borderRadius: '50%', background: 'white' }}></div>
+                </div>
+            </div>
+        );
+    }
+
+    return (
+        <div style={{ ...svgStyle, ...shift, width: 20, height: 30 }}>
+            <svg width="20" height="30" viewBox="-10 0 20 30" style={{ overflow: 'visible' }}>
+                <path d={hornPath} fill="white" />
+            </svg>
+        </div>
+    );
 }

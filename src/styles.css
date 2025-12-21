@@ -405,7 +405,6 @@ select.avatar-select::-webkit-scrollbar-thumb {
     height: 88px;
     transform-style: preserve-3d;
     transition: transform 400ms ease;
-    animation: drop 250ms ease-out;
 }
 
 .card-face {
@@ -448,16 +447,20 @@ select.avatar-select::-webkit-scrollbar-thumb {
     }
 }
 
-@keyframes drop {
-    from {
-        opacity: 0;
-        transform: translate(-50%, -70%) scale(0.9);
-    }
+.pile-card.arriving {
+    /* Animate from the seat coordinates to the current transform (pile) */
+    animation: seat-to-vote 350ms ease-out both;
+}
 
-    to {
-        opacity: 1;
-        transform: translate(-50%, -50%) scale(1);
+@keyframes seat-to-vote {
+    0% {
+        transform: translate(-50%, -50%) translate(var(--from-x), var(--from-y)) rotate(var(--from-rot, 0deg)) rotateY(var(--from-flip-deg, 0deg));
+        opacity: 0.9;
     }
+    10% {
+        opacity: 1;
+    }
+    /* Final keyframe omitted: animates to element's computed transform */
 }
 
 @keyframes voted-pulse {

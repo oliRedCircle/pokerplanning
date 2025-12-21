@@ -62,6 +62,30 @@ export function App() {
                             }, 700)
                         }
                     })
+                    // Newly arriving votes: prev.hasVoted=false -> curr.hasVoted=true
+                    const prevById = new Map(prevVoters.map((p) => [p.id, p]))
+                    currVoters.forEach((p) => {
+                        const was = prevById.get(p.id)
+                        if (!was || !was.hasVoted) {
+                            const vIndex = currVoters.findIndex((q) => q.id === p.id)
+                            let fromX = 0, fromY = 0
+                            if (vIndex >= 0 && currVoters.length) {
+                                const seatAngle = (vIndex / currVoters.length) * Math.PI * 2
+                                fromX = Math.cos(seatAngle) * A_VOTERS
+                                fromY = Math.sin(seatAngle) * B_VOTERS
+                            }
+                            const fromRot = 0
+                            const fromFlipDeg = 0
+                            setArrivingCards((ac) => ({ ...ac, [p.id]: { fromX, fromY, fromRot, fromFlipDeg } }))
+                            setTimeout(() => {
+                                setArrivingCards((ac) => {
+                                    const next = { ...ac }
+                                    delete next[p.id]
+                                    return next
+                                })
+                            }, 700)
+                        }
+                    })
                 }
                 roomRef.current = s
                 setRoomState(s)
@@ -75,6 +99,7 @@ export function App() {
 
     const [roomState, setRoomState] = useState<StateMessage | null>(null)
     const [returningCards, setReturningCards] = useState<Record<string, { fromX: number; fromY: number; fromRot: number; flip: boolean; toX: number; toY: number; value?: string | null }>>({})
+    const [arrivingCards, setArrivingCards] = useState<Record<string, { fromX: number; fromY: number; fromRot: number; fromFlipDeg: number }>>({})
     const [joinParams, setJoinParams] = useState(() => {
         const name = localStorage.getItem('pp.name') || 'Guest'
         const avatar = (localStorage.getItem('pp.avatar') as Avatar) || '🙂'
@@ -482,8 +507,18 @@ export function App() {
                             return (
                                 <div
                                     key={v.id}
-                                    className={`pile-card${hoveredId === v.id ? ' highlight' : ''}`}
-                                    style={{ transform: `translate(-50%, -50%) translate(${x}px, ${y}px) rotate(${rot}deg)${flip}` }}
+                                    className={`pile-card${arrivingCards[v.id] ? ' arriving' : ''}${hoveredId === v.id ? ' highlight' : ''}`}
+                                    style={{
+                                        transform: `translate(-50%, -50%) translate(${x}px, ${y}px) rotate(${rot}deg)${flip}`,
+                                        ...(arrivingCards[v.id]
+                                            ? {
+                                                ['--from-x']: `${arrivingCards[v.id].fromX}px`,
+                                                ['--from-y']: `${arrivingCards[v.id].fromY}px`,
+                                                ['--from-rot']: `${arrivingCards[v.id].fromRot}deg`,
+                                                ['--from-flip-deg']: `${arrivingCards[v.id].fromFlipDeg}deg`
+                                            }
+                                            : {})
+                                    } as unknown as React.CSSProperties}
                                     onMouseEnter={() => setHoveredId(v.id)}
                                     onMouseLeave={() => setHoveredId((h) => (h === v.id ? null : h))}
                                 >

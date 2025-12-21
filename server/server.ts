@@ -34,6 +34,7 @@ type ClientMessage =
     | { type: 'set-avatar'; avatar: Avatar }
     | { type: 'set-auto-reveal'; value: boolean }
     | { type: 'reveal' }
+    | { type: 'hide' }
     | { type: 'clear-all' }
     | { type: 'reset' }
     | { type: 'click-user'; targetId: string; emoji: string }
@@ -143,6 +144,12 @@ function handleMessage(room: Room, client: Client, raw: string) {
         }
         case 'reveal': {
             room.revealed = true
+            broadcast(room)
+            break
+        }
+        case 'hide': {
+            // Hide revealed values without clearing votes
+            room.revealed = false
             broadcast(room)
             break
         }

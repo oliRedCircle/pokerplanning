@@ -33,6 +33,7 @@ export type ClientApi = {
     setAutoReveal(v: boolean): void
     throwAt(targetId: string, emoji: string): void
     reveal(): void
+    hide(): void
     clearAll(): void
     reset(): void
     disconnect(): void
@@ -88,6 +89,9 @@ export function createClient(wsUrl: string, onState: StateListener, onEvent: Eve
         },
         reveal() {
             send({ type: 'reveal' })
+        },
+        hide() {
+            send({ type: 'hide' })
         },
         clearAll() {
             send({ type: 'clear-all' })

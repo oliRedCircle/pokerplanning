@@ -26,6 +26,43 @@ export function App() {
         createClient(
             WS_URL,
             (s) => {
+                const prev = roomRef.current
+                if (prev) {
+                    const prevVoters = prev.participants.filter((p) => p.role === 'voter')
+                    const prevPile = prevVoters.filter((p) => p.hasVoted)
+                    const currVoters = s.participants.filter((p) => p.role === 'voter')
+                    const currById = new Map(currVoters.map((p) => [p.id, p]))
+                    const n = prevPile.length || 1
+                    const rPrev = prev.revealed ? 120 : 12
+                    prevPile.forEach((p, idx) => {
+                        const curr = currById.get(p.id)
+                        if (!curr || !curr.hasVoted) {
+                            const angle = (idx / n) * Math.PI * 2
+                            const fromX = Math.cos(angle) * rPrev
+                            const fromY = Math.sin(angle) * rPrev
+                            const fromRot = prev.revealed ? 0 : (idx % 8) * 4 - 16
+                            const votersNow = currVoters
+                            const vIndex = votersNow.findIndex((q) => q.id === p.id)
+                            let toX = 0, toY = 0
+                            if (vIndex >= 0 && votersNow.length) {
+                                const seatAngle = (vIndex / votersNow.length) * Math.PI * 2
+                                toX = Math.cos(seatAngle) * A_VOTERS
+                                toY = Math.sin(seatAngle) * B_VOTERS
+                            }
+                            setReturningCards((rc) => ({
+                                ...rc,
+                                [p.id]: { fromX, fromY, fromRot, flip: !!prev.revealed, toX, toY, value: p.value }
+                            }))
+                            setTimeout(() => {
+                                setReturningCards((rc) => {
+                                    const next = { ...rc }
+                                    delete next[p.id]
+                                    return next
+                                })
+                            }, 700)
+                        }
+                    })
+                }
                 roomRef.current = s
                 setRoomState(s)
             },
@@ -37,6 +74,7 @@ export function App() {
     )
 
     const [roomState, setRoomState] = useState<StateMessage | null>(null)
+    const [returningCards, setReturningCards] = useState<Record<string, { fromX: number; fromY: number; fromRot: number; flip: boolean; toX: number; toY: number; value?: string | null }>>({})
     const [joinParams, setJoinParams] = useState(() => {
         const name = localStorage.getItem('pp.name') || 'Guest'
         const avatar = (localStorage.getItem('pp.avatar') as Avatar) || '🙂'
@@ -45,7 +83,7 @@ export function App() {
     })
     const values = useMemo(() => DEFAULT_VALUES, [])
     const [selectedIndex, setSelectedIndex] = useState<number | null>(null)
-    const icon = useMemo(() => (Math.floor(Math.random() * 5) + 1), [])
+    const icon = useMemo(() => (Math.floor(Math.random() * 7) + 1), [])
 
     const onSelect = useCallback(
         (idx: number) => {
@@ -245,6 +283,15 @@ export function App() {
     )
 
     const reveal = useCallback(() => client.reveal(), [client])
+    const hide = useCallback(() => client.hide(), [client])
+    const toggleReveal = useCallback(() => {
+        const isRevealed = !!roomRef.current?.revealed
+        if (isRevealed) {
+            hide()
+        } else {
+            if (votedCount > 0) reveal()
+        }
+    }, [hide, reveal, votedCount])
     const clearAll = useCallback(() => client.clearAll(), [client])
     const setRole = useCallback((role: Role) => client.setRole(role), [client])
     const toggleAutoReveal = useCallback((v: boolean) => client.setAutoReveal(v), [client])
@@ -253,7 +300,7 @@ export function App() {
         return (
             <div className="container">
                 <header className="header">
-                    <h1><img src={`../dist/assets/icon${icon}.png`} style={{
+                    <h1><img src={`../assets/icon${icon}.png`} style={{
                         float: 'left',
                         width: '32px',
                         height: '32px',
@@ -328,7 +375,7 @@ export function App() {
     return (
         <div className="container">
             <header className="header">
-                <h1><img src={`../dist/assets/icon${icon}.png`} style={{
+                <h1><img src={`../assets/icon${icon}.png`} style={{
                     float: 'left',
                     width: '32px',
                     height: '32px',
@@ -336,10 +383,15 @@ export function App() {
                 }} /> Planning Poker</h1>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                     <button className="clear" onClick={onClear} aria-label="Clear selection">
-                        Clear
+                        Unvote
                     </button>
-                    <button className="clear" onClick={reveal} aria-label="Reveal votes">
-                        Reveal
+                    <button
+                        className="clear"
+                        onClick={toggleReveal}
+                        aria-label={roomState?.revealed ? 'Hide votes' : 'Reveal votes'}
+                        disabled={!roomState?.revealed && votedCount === 0}
+                    >
+                        {roomState?.revealed ? 'Hide' : 'Reveal'}
                     </button>
                     <button className="clear" onClick={clearAll} aria-label="Clear all votes">
                         Clear votes
@@ -440,6 +492,22 @@ export function App() {
                                 </div>
                             )
                         })}
+                    {Object.entries(returningCards).map(([id, info]) => (
+                        <div
+                            key={id}
+                            className={`pile-card returning${hoveredId === id ? ' highlight' : ''}`}
+                            style={{
+                                transform: `translate(-50%, -50%) translate(${info.fromX}px, ${info.fromY}px) rotate(${info.fromRot}deg)${info.flip ? ' rotateY(180deg)' : ''}`,
+                                ['--to-x']: `${info.toX}px`,
+                                ['--to-y']: `${info.toY}px`
+                            } as unknown as React.CSSProperties}
+                            onMouseEnter={() => setHoveredId(id)}
+                            onMouseLeave={() => setHoveredId((h) => (h === id ? null : h))}
+                        >
+                            <div className="card-face card-back">PP</div>
+                            <div className="card-face card-front">{info.value}</div>
+                        </div>
+                    ))}
                 </div>
 
                 {/* Projectile overlay */}
@@ -523,7 +591,6 @@ export function App() {
 
             <aside className="footer" aria-live="polite">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                    {/* Move room and avatar dropdowns to footer */}
                     <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                         Room
                         <select
@@ -542,35 +609,32 @@ export function App() {
                             ))}
                         </select>
                     </label>
-                    <span>•</span>
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        Avatar
-                        <select
-                            className="footer-select avatar-select"
-                            value={joinParams.avatar}
-                            onChange={(e) => {
-                                const av = e.target.value as Avatar
-                                setJoinParams((jp) => ({ ...jp, avatar: av }))
-                                client.setAvatar(av)
-                            }}
-                        >
-                            {['🙂', '😎', '🤖', '🐱', '🐶', '🦊', '🐼', '🐵', '🦄', '🐸', '🐯', '🐹', '🐰', '🐨', '🐷', '🐮', '🐔', '🐙', '🐝', '🦉', '🦋', '🐢'].map((av) => (
-                                <option key={av} value={av}>{av}</option>
-                            ))}
-                        </select>
-                    </label>
-                    <span>•</span>
-                    <strong>Revealed:</strong> {roomState?.revealed ? 'Yes' : 'No'}
-                    <span>•</span>
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <input type="checkbox" onChange={(e) => setRole(e.target.checked ? 'observer' : 'voter')} />
-                        Observer
-                    </label>
+                    <span>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, justifyContent: 'space-between' }}>
+                            Avatar
+                            <select
+                                className="footer-select avatar-select"
+                                value={joinParams.avatar}
+                                onChange={(e) => {
+                                    const av = e.target.value as Avatar
+                                    setJoinParams((jp) => ({ ...jp, avatar: av }))
+                                    client.setAvatar(av)
+                                }}
+                            >
+                                {['🙂', '😎', '🤖', '🐱', '🐶', '🦊', '🐼', '🐵', '🦄', '🐸', '🐯', '🐹', '🐰', '🐨', '🐷', '🐮', '🐔', '🐙', '🐝', '🦉', '🦋', '🐢'].map((av) => (
+                                    <option key={av} value={av}>{av}</option>
+                                ))}
+                            </select>
+                        </label>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <input type="checkbox" onChange={(e) => setRole(e.target.checked ? 'observer' : 'voter')} />
+                            Observer
+                        </label>
+                    </span>
                     <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                         <input type="checkbox" checked={!!roomState?.autoReveal} onChange={(e) => toggleAutoReveal(e.target.checked)} />
                         Auto reveal
                     </label>
-                    <span>•</span>
                     <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                         Projectile theme
                         <select

@@ -571,8 +571,21 @@ select.avatar-select::-webkit-scrollbar-thumb {
 }
 
 /* Shake when a projectile hits an avatar */
-.avatar-bubble.hit {
+.avatar-bubble.hit-0 {
     animation: avatar-hit 450ms ease-out;
+}
+
+/* Same animation under another name so it restarts when hit again while still shaking */
+.avatar-bubble.hit-1 {
+    animation: avatar-hit-b 450ms ease-out;
+}
+
+@keyframes avatar-hit-b {
+    0%, 100% { transform: translate(0, 0) scale(1); }
+    15% { transform: translate(5px, -2px) scale(1.15); }
+    35% { transform: translate(-5px, 2px) scale(1.1); }
+    55% { transform: translate(3px, -1px) scale(1.05); }
+    75% { transform: translate(-2px, 0) scale(1.02); }
 }
 
 @keyframes avatar-hit {
@@ -656,4 +669,32 @@ select.avatar-select::-webkit-scrollbar-thumb {
 .clear.small {
     padding: 4px 10px;
     font-size: 13px;
+}
+
+/* Settings bar: a single line */
+.footer-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+    font-size: 13px;
+}
+
+.footer-row label {
+    gap: 4px !important;
+}
+
+.footer-row .footer-select {
+    padding: 3px 6px;
+    font-size: 13px;
+}
+
+.footer-row .avatar-select {
+    font-size: 16px;
+    padding: 2px 6px;
+}
+
+.footer-row .room-info {
+    gap: 6px;
 }

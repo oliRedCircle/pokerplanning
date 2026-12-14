@@ -49,10 +49,29 @@ export function Projectile({ flight, onImpact, onDone }: Props) {
         }
         // Impact squash
         frames.push({ offset: flightEnd + 0.04, transform: at(to.x, to.y, spin, 1.4) + ' scale(1, 0.6)', opacity: 1 })
-        // Bounce back toward the launcher, then fall
-        const back = dist > 1 ? -dx / dist : 1
-        frames.push({ offset: flightEnd + 0.16, transform: at(to.x + back * 40, to.y - 60, spin + 90, 1), opacity: 1 })
-        frames.push({ offset: 1, transform: at(to.x + back * 90, to.y + 320, spin + 360, 0.8), opacity: 0 })
+        // Random bounce: any sideways direction, random height, sometimes a second small hop
+        const side = Math.random() < 0.5 ? -1 : 1
+        const reach = 30 + Math.random() * 110
+        const height = 40 + Math.random() * 90
+        const twist = (Math.random() - 0.5) * 540
+        const hop2 = Math.random() < 0.5
+        const b1x = to.x + side * reach * 0.5
+        frames.push({ offset: flightEnd + 0.14, transform: at(b1x, to.y - height, spin + twist * 0.5, 1) })
+        let lastX = b1x
+        let t = flightEnd + 0.26
+        if (hop2) {
+            // land, then a smaller second hop
+            lastX = to.x + side * reach
+            frames.push({ offset: t, transform: at(lastX, to.y + 25, spin + twist * 0.8, 1) })
+            frames.push({ offset: t + 0.1, transform: at(lastX + side * 25, to.y - height * 0.35, spin + twist, 0.95) })
+            t += 0.2
+            lastX += side * 25
+        }
+        frames.push({
+            offset: 1,
+            transform: at(lastX + side * (20 + Math.random() * 60), to.y + 320, spin + twist * 1.5, 0.8),
+            opacity: 0
+        })
 
         const anim = el.animate(frames, { duration: total, easing: 'linear', fill: 'forwards' })
         const impactTimer = window.setTimeout(() => cbRef.current.onImpact(flight), flightMs)

@@ -146,6 +146,7 @@ export function App() {
     const [hoveredId, setHoveredId] = useState<string | null>(null)
     const [flights, setFlights] = useState<Flight[]>([])
     const [hitIds, setHitIds] = useState<Record<string, number>>({})
+    const hitCounter = useRef(0)
     type BubbleKind = 'speech' | 'thought'
     type Bubble = { id: string; kind: BubbleKind; text: string }
     const [bubbles, setBubbles] = useState<Record<string, Bubble>>({})
@@ -192,7 +193,7 @@ export function App() {
     }, [coordFor])
 
     const onImpact = useCallback((f: Flight) => {
-        const token = Math.random()
+        const token = ++hitCounter.current
         setHitIds((h) => ({ ...h, [f.targetId]: token }))
         setTimeout(() => {
             setHitIds((h) => {
@@ -460,7 +461,7 @@ export function App() {
                             onMouseLeave={() => setHoveredId((h) => (h === p.id ? null : h))}
                         >
                             <div
-                                className={`avatar-bubble${hitIds[p.id] ? ' hit' : ''}`}
+                                className={`avatar-bubble${hitIds[p.id] ? ` hit hit-${hitIds[p.id] % 2}` : ''}`}
                                 title={p.name}
                                 aria-label={`${p.name} ${p.role}`}
                                 onClick={() => client.throwAt(p.id, emojiFromTheme(projTheme))}
@@ -497,7 +498,7 @@ export function App() {
                             onMouseLeave={() => setHoveredId((h) => (h === p.id ? null : h))}
                         >
                             <div
-                                className={`avatar-bubble small${hitIds[p.id] ? ' hit' : ''}`}
+                                className={`avatar-bubble small${hitIds[p.id] ? ` hit hit-${hitIds[p.id] % 2}` : ''}`}
                                 title={p.name}
                                 aria-label={`${p.name} ${p.role}`}
                                 onClick={() => client.throwAt(p.id, emojiFromTheme(projTheme))}
@@ -639,7 +640,7 @@ export function App() {
             </div>
 
             <aside className="footer" aria-live="polite">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                <div className="footer-row">
                     <span className="room-info">
                         Room <strong>{roomState?.room}</strong>
                         {isMaster && roomState?.code && (
@@ -698,7 +699,7 @@ export function App() {
                         Auto reveal
                     </label>
                     <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        Projectile theme
+                        Projectiles
                         <select
                             className="footer-select"
                             value={projTheme}

@@ -480,29 +480,37 @@ select.avatar-select::-webkit-scrollbar-thumb {
 .selector {
     display: grid;
     grid-auto-flow: column;
-    grid-auto-columns: minmax(72px, 1fr);
-    gap: 8px;
+    grid-auto-columns: minmax(48px, 1fr);
+    gap: 6px;
     /*margin-top: 16px; overflow-x: auto; padding-bottom: 8px;*/
 }
 
 .selector .card {
-    min-height: 72px;
+    min-height: 48px;
+    padding: 6px 8px;
+    font-size: 1rem;
+    border-radius: 10px;
 }
 
-/* Bubble input */
+/* Bubble input: buttons sit at the end of the text area */
 .bubble-input {
-    display: grid;
-    grid-template-columns: 1fr auto;
+    display: flex;
     gap: 8px;
-    align-items: center;
-    margin-top: 10px;
+    align-items: stretch;
+    margin-top: 6px;
+}
+
+.bubble-field {
+    position: relative;
+    flex: 1;
+    display: flex;
 }
 
 .bubble-input textarea {
-    grid-column: 1 / -1;
     width: 100%;
-    min-height: 64px;
-    padding: 8px 10px;
+    height: 56px;
+    min-height: 44px;
+    padding: 8px 40px 8px 10px;
     border-radius: 8px;
     border: 1px solid #2b3443;
     background: var(--panel);
@@ -510,16 +518,29 @@ select.avatar-select::-webkit-scrollbar-thumb {
     resize: vertical;
 }
 
+.bubble-field .char-count {
+    position: absolute;
+    right: 10px;
+    bottom: 6px;
+    margin: 0;
+    pointer-events: none;
+}
+
 .bubble-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 4px;
+}
+
+.bubble-actions .clear {
+    padding: 4px 12px;
+    font-size: 13px;
 }
 
 .char-count {
     opacity: 0.7;
     font-size: 12px;
-    margin-right: 6px;
 }
 
 /* Projectiles */
@@ -540,7 +561,8 @@ select.avatar-select::-webkit-scrollbar-thumb {
     display: grid;
     place-items: center;
     transform-origin: center;
-    animation: projectile-hit-bounce 2000ms linear forwards;
+    will-change: transform, opacity;
+    /* position and motion are driven by the Web Animations API (see Projectile.tsx) */
 }
 
 .projectile.emoji .emoji-glyph {
@@ -548,45 +570,90 @@ select.avatar-select::-webkit-scrollbar-thumb {
     filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.3));
 }
 
+/* Shake when a projectile hits an avatar */
+.avatar-bubble.hit {
+    animation: avatar-hit 450ms ease-out;
+}
 
-@keyframes projectile-hit-bounce {
-    0% {
-        transform: translate(-50%, -50%) translate(var(--x0), var(--y0)) rotate(var(--theta1)) scale(0.5);
-        opacity: 0;
-        animation-timing-function: ease-out;
-    }
+@keyframes avatar-hit {
+    0%, 100% { transform: translate(0, 0) scale(1); }
+    15% { transform: translate(-5px, 2px) scale(1.15); }
+    35% { transform: translate(5px, -2px) scale(1.1); }
+    55% { transform: translate(-3px, 1px) scale(1.05); }
+    75% { transform: translate(2px, 0) scale(1.02); }
+}
 
-    10% {
-        opacity: 1;
-    }
+/* Highest / lowest estimate badges and room master crown */
+.score-badge {
+    position: absolute;
+    top: -8px;
+    right: -8px;
+    width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    display: grid;
+    place-items: center;
+    font-size: 10px;
+    font-weight: 900;
+    color: #0b2433;
+    border: 2px solid #0b2433;
+    pointer-events: none;
+}
 
-    30% {
-        transform: translate(-50%, -50%) translate(var(--xm), var(--ym)) rotate(var(--theta1)) scale(1.1);
-        animation-timing-function: ease-in;
-    }
+.score-badge.high {
+    background: #f87171;
+}
 
-    /* --- IMPACT --- */
-    48% {
-        transform: translate(-50%, -50%) translate(var(--x1), var(--y1)) rotate(var(--theta2)) scale(1);
-    }
+.score-badge.low {
+    background: #38bdf8;
+}
 
-    50% {
-        transform: translate(-50%, -50%) translate(var(--x1), var(--y1)) rotate(var(--theta2)) scale(1.4, 0.6);
-        opacity: 1;
-        animation-timing-function: ease-out;
-    }
+.master-crown {
+    position: absolute;
+    top: -14px;
+    left: -6px;
+    font-size: 14px;
+    transform: rotate(-20deg);
+    pointer-events: none;
+}
 
-    /* --- BOUNCE --- */
-    70% {
-        transform: translate(-50%, -50%) translate(calc(var(--x1) + (var(--x0) - var(--x1)) * 0.25),
-                calc(var(--y1) - 180px + (var(--y0) * 0.4))) rotate(calc(var(--theta2) + var(--fallRot))) scale(1);
-        animation-timing-function: cubic-bezier(0.75, 0.05, 0.85, 0.05);
-    }
+/* Room code / join errors / footer */
+.code-input {
+    width: 210px;
+    letter-spacing: 0.08em;
+}
 
-    /* --- FALL --- */
-    100% {
-        transform: translate(-50%, -50%) translate(calc(var(--x1) + (var(--x0) - var(--x1)) * 0.3 + (var(--fallRot) * 0.5px)),
-                calc(var(--y1) + 400px)) rotate(calc(var(--theta2) + (var(--fallRot) * 8))) scale(0.8);
-        opacity: 0;
-    }
+.join-error {
+    margin-top: 8px;
+    color: #fca5a5;
+    font-size: 14px;
+}
+
+.room-info {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.code-chip {
+    background: var(--panel);
+    border: 1px dashed var(--accent);
+    color: var(--text);
+    padding: 4px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 13px;
+}
+
+.code-chip strong {
+    letter-spacing: 0.12em;
+}
+
+.code-chip:hover {
+    background: var(--accent-weak);
+}
+
+.clear.small {
+    padding: 4px 10px;
+    font-size: 13px;
 }

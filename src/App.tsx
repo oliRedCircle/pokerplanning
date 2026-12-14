@@ -1,21 +1,20 @@
 import { useCallback, useMemo, useState, useRef, useEffect } from 'react'
 import { Card } from './components/Card'
+import { Projectile, Flight } from './components/Projectile'
 import { createClient, Participant, Role, StateMessage, Avatar, ServerEvent } from './realtime'
+import { A_VOTERS, B_VOTERS, A_OBSERVERS, B_OBSERVERS, cardPose, ellipsePoint, seatAngle, Point } from './layout'
+import { analyzeVotes } from './stats'
+import { fireConfetti } from './confetti'
 
-const DEFAULT_VALUES = [
-    '0',
-    '0.5',
-    '1',
-    '2',
-    '3',
-    '5',
-    '8',
-    '13',
-    '20',
-    '?',
-    '☕'
-]
+const AVATARS = ['🙂', '😎', '🤖', '🐱', '🐶', '🦊', '🐼', '🐵', '🦄', '🐸', '🐯', '🐹', '🐰', '🐨', '🐷', '🐮', '🐔', '🐙', '🐝', '🦉', '🦋', '🐢']
 
+function loadCodes(): Record<string, string> {
+    try {
+        return JSON.parse(localStorage.getItem('pp.codes') || '{}') as Record<string, string>
+    } catch {
+        return {}
+    }
+}
 
 export function App() {
     const WS_URL =
@@ -27,31 +26,28 @@ export function App() {
             WS_URL,
             (s) => {
                 const prev = roomRef.current
-                if (prev) {
+                if (prev && prev.room === s.room) {
                     const prevVoters = prev.participants.filter((p) => p.role === 'voter')
                     const prevPile = prevVoters.filter((p) => p.hasVoted)
                     const currVoters = s.participants.filter((p) => p.role === 'voter')
                     const currById = new Map(currVoters.map((p) => [p.id, p]))
                     const n = prevPile.length || 1
-                    const rPrev = prev.revealed ? 120 : 12
                     prevPile.forEach((p, idx) => {
                         const curr = currById.get(p.id)
                         if (!curr || !curr.hasVoted) {
-                            const angle = (idx / n) * Math.PI * 2
-                            const fromX = Math.cos(angle) * rPrev
-                            const fromY = Math.sin(angle) * rPrev
-                            const fromRot = prev.revealed ? 0 : (idx % 8) * 4 - 16
-                            const votersNow = currVoters
-                            const vIndex = votersNow.findIndex((q) => q.id === p.id)
-                            let toX = 0, toY = 0
-                            if (vIndex >= 0 && votersNow.length) {
-                                const seatAngle = (vIndex / votersNow.length) * Math.PI * 2
-                                toX = Math.cos(seatAngle) * A_VOTERS
-                                toY = Math.sin(seatAngle) * B_VOTERS
-                            }
+                            // Card goes from its place on the table back to the owner's seat
+                            const from = cardPose({
+                                revealed: prev.revealed,
+                                stackIndex: idx,
+                                stackCount: n,
+                                voterIndex: prevVoters.findIndex((q) => q.id === p.id),
+                                voterCount: prevVoters.length
+                            })
+                            const vIndex = currVoters.findIndex((q) => q.id === p.id)
+                            const to = vIndex >= 0 ? ellipsePoint(vIndex, currVoters.length, A_VOTERS, B_VOTERS) : { x: 0, y: 0 }
                             setReturningCards((rc) => ({
                                 ...rc,
-                                [p.id]: { fromX, fromY, fromRot, flip: !!prev.revealed, toX, toY, value: p.value }
+                                [p.id]: { fromX: from.x, fromY: from.y, fromRot: from.rot, fromScale: from.scale, flip: !!prev.revealed, toX: to.x, toY: to.y, value: p.value }
                             }))
                             setTimeout(() => {
                                 setReturningCards((rc) => {
@@ -64,19 +60,11 @@ export function App() {
                     })
                     // Newly arriving votes: prev.hasVoted=false -> curr.hasVoted=true
                     const prevById = new Map(prevVoters.map((p) => [p.id, p]))
-                    currVoters.forEach((p) => {
+                    currVoters.forEach((p, vIndex) => {
                         const was = prevById.get(p.id)
-                        if (!was || !was.hasVoted) {
-                            const vIndex = currVoters.findIndex((q) => q.id === p.id)
-                            let fromX = 0, fromY = 0
-                            if (vIndex >= 0 && currVoters.length) {
-                                const seatAngle = (vIndex / currVoters.length) * Math.PI * 2
-                                fromX = Math.cos(seatAngle) * A_VOTERS
-                                fromY = Math.sin(seatAngle) * B_VOTERS
-                            }
-                            const fromRot = 0
-                            const fromFlipDeg = 0
-                            setArrivingCards((ac) => ({ ...ac, [p.id]: { fromX, fromY, fromRot, fromFlipDeg } }))
+                        if (p.hasVoted && (!was || !was.hasVoted)) {
+                            const from = ellipsePoint(vIndex, currVoters.length, A_VOTERS, B_VOTERS)
+                            setArrivingCards((ac) => ({ ...ac, [p.id]: { fromX: from.x, fromY: from.y, fromRot: 0, fromFlipDeg: 0 } }))
                             setTimeout(() => {
                                 setArrivingCards((ac) => {
                                     const next = { ...ac }
@@ -93,53 +81,71 @@ export function App() {
             (e: ServerEvent) => {
                 // Always use latest handler via ref to avoid stale closures
                 onEventRef.current?.(e)
+            },
+            (err) => setJoinError(err.message),
+            () => {
+                // Connection closed by the server or the network
+                setJoinError((cur) => cur ?? (roomRef.current ? 'Connection lost.' : 'Could not connect to the server.'))
+                roomRef.current = null
+                setRoomState(null)
             }
         )
     )
 
     const [roomState, setRoomState] = useState<StateMessage | null>(null)
-    const [returningCards, setReturningCards] = useState<Record<string, { fromX: number; fromY: number; fromRot: number; flip: boolean; toX: number; toY: number; value?: string | null }>>({})
+    const [joinError, setJoinError] = useState<string | null>(null)
+    const [returningCards, setReturningCards] = useState<Record<string, { fromX: number; fromY: number; fromRot: number; fromScale: number; flip: boolean; toX: number; toY: number; value?: string | null }>>({})
     const [arrivingCards, setArrivingCards] = useState<Record<string, { fromX: number; fromY: number; fromRot: number; fromFlipDeg: number }>>({})
     const [joinParams, setJoinParams] = useState(() => {
         const name = localStorage.getItem('pp.name') || 'Guest'
         const avatar = (localStorage.getItem('pp.avatar') as Avatar) || '🙂'
         const room = localStorage.getItem('pp.room') || 'demo'
-        return { room, name, role: 'voter' as Role, avatar }
+        return { room, name, role: 'voter' as Role, avatar, code: loadCodes()[room] || '' }
     })
-    const values = useMemo(() => DEFAULT_VALUES, [])
-    const [selectedIndex, setSelectedIndex] = useState<number | null>(null)
+    const codeInputRef = useRef<HTMLInputElement>(null)
+    const [codeCopied, setCodeCopied] = useState(false)
+    const [selectedValue, setSelectedValue] = useState<string | null>(null)
     const icon = useMemo(() => (Math.floor(Math.random() * 7) + 1), [])
-
-    const onSelect = useCallback(
-        (idx: number) => {
-            setSelectedIndex(idx)
-            client.vote(values[idx])
-        },
-        [client, values]
-    )
-    const onClear = useCallback(() => {
-        setSelectedIndex(null)
-        client.withdraw()
-    }, [client])
 
     const joined = !!roomState
     const participants: Participant[] = roomState?.participants ?? []
     const voters = participants.filter((p) => p.role === 'voter')
     const observers = participants.filter((p) => p.role === 'observer')
+    const self = participants.find((p) => p.id === roomState?.selfId)
+    const isMaster = !!self?.isMaster
+    const values = useMemo(() => roomState?.deck.values ?? [], [roomState?.deck])
+    // The highlighted card follows the server state, so it clears with "Clear votes" or a deck change
+    const selectedIndex = self?.hasVoted && selectedValue !== null ? values.indexOf(selectedValue) : -1
 
-    // Elliptical layout axes (semi-major a, semi-minor b) relative to table center
-    // Table is ~600x360 (aTable=300, bTable=180). Place seats outside that ellipse.
-    const A_VOTERS = 340
-    const B_VOTERS = 220
-    const A_OBSERVERS = 420
-    const B_OBSERVERS = 300
+    const onSelect = useCallback(
+        (idx: number) => {
+            setSelectedValue(values[idx])
+            client.vote(values[idx])
+        },
+        [client, values]
+    )
+    const onClear = useCallback(() => {
+        setSelectedValue(null)
+        client.withdraw()
+    }, [client])
 
     const votedCount = voters.filter((v) => v.hasVoted).length
     const votePct = voters.length ? Math.round((votedCount / voters.length) * 100) : 0
 
+    // Highest/lowest estimates and consensus, once votes are revealed
+    const analysis = useMemo(
+        () => (roomState?.revealed ? analyzeVotes(voters, values) : null),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [roomState]
+    )
+    const consensus = !!analysis?.consensus
+    useEffect(() => {
+        if (consensus) fireConfetti()
+    }, [consensus])
+
     const [hoveredId, setHoveredId] = useState<string | null>(null)
-    type Proj = { id: string; emoji: string; x0: number; y0: number; xm: number; ym: number; x1: number; y1: number; theta1: number; theta2: number; fallRot: number }
-    const [projectiles, setProjectiles] = useState<Proj[]>([])
+    const [flights, setFlights] = useState<Flight[]>([])
+    const [hitIds, setHitIds] = useState<Record<string, number>>({})
     type BubbleKind = 'speech' | 'thought'
     type Bubble = { id: string; kind: BubbleKind; text: string }
     const [bubbles, setBubbles] = useState<Record<string, Bubble>>({})
@@ -160,88 +166,83 @@ export function App() {
     const emojiFromTheme = useCallback((t: Theme) => {
         const arr = THEME_SETS[t]
         return arr[Math.floor(Math.random() * arr.length)]
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])
-    const deg = (r: number) => (r * 180) / Math.PI
-    const launchAt = useCallback((x1: number, y1: number, forcedEmoji?: string) => {
-        const fromLeft = Math.random() < 0.5
-        const x0 = fromLeft ? -620 : 620
-        const y0 = Math.floor(Math.random() * 240 - 120)
-        // Mid point for a nice arc
-        const xm = (x0 + x1) / 2 + Math.floor(Math.random() * 80 * (fromLeft ? -1 : 1))
-        const ym = Math.min(y0, y1) - 120
-        const theta1 = deg(Math.atan2(ym - y0, xm - x0))
-        const theta2 = deg(Math.atan2(y1 - ym, x1 - xm))
-        const fallRot = Math.floor(Math.random() * 180 - 90)
-        const id = Math.random().toString(36).slice(2)
-        const emoji = forcedEmoji ?? emojiFromTheme(projTheme)
-        const p: Proj = { id, emoji, x0, y0, xm, ym, x1, y1, theta1, theta2, fallRot }
-        setProjectiles((arr) => [...arr, p])
-        setTimeout(() => setProjectiles((arr) => arr.filter((q) => q.id !== id)), 3200)
-    }, [emojiFromTheme, projTheme])
 
-
-
-    const coordFor = useCallback((id: string): { x: number; y: number } | null => {
-        const room = roomRef.current
-        const parts = room?.participants || []
+    // Position of a participant (voter seat or observer ring) relative to the table center
+    const coordFor = useCallback((id: string): Point | null => {
+        const parts = roomRef.current?.participants || []
         const vs = parts.filter((p: Participant) => p.role === 'voter')
         const os = parts.filter((p: Participant) => p.role === 'observer')
         const vIndex = vs.findIndex((p: Participant) => p.id === id)
-        if (vIndex >= 0 && vs.length) {
-            const angle = (vIndex / vs.length) * Math.PI * 2
-            return { x: Math.cos(angle) * A_VOTERS, y: Math.sin(angle) * B_VOTERS }
-        }
+        if (vIndex >= 0) return ellipsePoint(vIndex, vs.length, A_VOTERS, B_VOTERS)
         const oIndex = os.findIndex((p: Participant) => p.id === id)
-        if (oIndex >= 0 && os.length) {
-            const angle = (oIndex / os.length) * Math.PI * 2
-            return { x: Math.cos(angle) * A_OBSERVERS, y: Math.sin(angle) * B_OBSERVERS }
-        }
+        if (oIndex >= 0) return ellipsePoint(oIndex, os.length, A_OBSERVERS, B_OBSERVERS)
         return null
     }, [])
 
-    // Sync click-user handler to latest callbacks
+    // A projectile flies from the thrower to the target (voter or observer)
+    const launch = useCallback((senderId: string, targetId: string, emoji: string) => {
+        const to = coordFor(targetId)
+        if (!to) return
+        const from =
+            coordFor(senderId) ?? { x: Math.random() < 0.5 ? -620 : 620, y: Math.floor(Math.random() * 240 - 120) }
+        const flight: Flight = { id: Math.random().toString(36).slice(2), emoji, from, to, targetId }
+        setFlights((arr) => [...arr, flight])
+    }, [coordFor])
+
+    const onImpact = useCallback((f: Flight) => {
+        const token = Math.random()
+        setHitIds((h) => ({ ...h, [f.targetId]: token }))
+        setTimeout(() => {
+            setHitIds((h) => {
+                if (h[f.targetId] !== token) return h
+                const next = { ...h }
+                delete next[f.targetId]
+                return next
+            })
+        }, 500)
+    }, [])
+    const onFlightDone = useCallback((f: Flight) => {
+        setFlights((arr) => arr.filter((q) => q.id !== f.id))
+    }, [])
+
+    // Route server events (projectiles and speech/thought bubbles) with the latest callbacks
     useEffect(() => {
         onEventRef.current = (e: ServerEvent) => {
-            if (e.type !== 'click-user') return
-            const pos = coordFor(e.targetId)
-            if (!pos) return
-            launchAt(pos.x, pos.y, e.emoji)
-        }
-    }, [coordFor, launchAt])
-
-    // Bubble events: show near sender's avatar for a few seconds
-    useEffect(() => {
-        const handler = (e: ServerEvent) => {
-            if (e.type !== 'bubble') return
-            const id = Math.random().toString(36).slice(2)
-            setBubbles((prev) => ({ ...prev, [e.senderId]: { id, kind: e.kind as BubbleKind, text: e.text } }))
-            setTimeout(() => {
-                setBubbles((prev) => {
-                    const cur = prev[e.senderId]
-                    if (!cur || cur.id !== id) return prev
-                    const next = { ...prev }
-                    delete next[e.senderId]
-                    return next
-                })
-            }, 7000)
-        }
-        const prev = onEventRef.current
-        onEventRef.current = (ev: ServerEvent) => {
-            // route both click-user and bubble
-            if (ev.type === 'click-user') {
-                const pos = coordFor(ev.targetId)
-                if (pos) launchAt(pos.x, pos.y, ev.emoji)
-                return
+            if (e.type === 'click-user') {
+                launch(e.senderId, e.targetId, e.emoji)
+            } else if (e.type === 'bubble') {
+                const id = Math.random().toString(36).slice(2)
+                setBubbles((prev) => ({ ...prev, [e.senderId]: { id, kind: e.kind as BubbleKind, text: e.text } }))
+                setTimeout(() => {
+                    setBubbles((prev) => {
+                        const cur = prev[e.senderId]
+                        if (!cur || cur.id !== id) return prev
+                        const next = { ...prev }
+                        delete next[e.senderId]
+                        return next
+                    })
+                }, 7000)
             }
-            handler(ev)
         }
-        return () => { onEventRef.current = prev }
-    }, [coordFor, launchAt])
+    }, [launch])
 
     // Persist name, avatar, room as user changes them on join screen
     useEffect(() => { localStorage.setItem('pp.name', joinParams.name) }, [joinParams.name])
     useEffect(() => { localStorage.setItem('pp.avatar', joinParams.avatar) }, [joinParams.avatar])
     useEffect(() => { localStorage.setItem('pp.room', joinParams.room) }, [joinParams.room])
+
+    // Remember the room code of rooms we successfully joined (master gets it from the server)
+    useEffect(() => {
+        const room = roomState?.room
+        const code = roomState?.code ?? joinParams.code
+        if (!room || !code) return
+        try {
+            localStorage.setItem('pp.codes', JSON.stringify({ ...loadCodes(), [room]: code }))
+        } catch { }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [roomState?.room, roomState?.code])
 
     // Active rooms list from server, fallback to recent-history in localStorage
     const [activeRooms, setActiveRooms] = useState<{ id: string; count: number }[]>([])
@@ -265,27 +266,6 @@ export function App() {
         return () => { alive = false; clearInterval(t) }
     }, [joined])
 
-    // Also refresh active rooms on the poker page (when joined)
-    useEffect(() => {
-        if (!joined) return
-        let alive = true
-        async function load() {
-            try {
-                const res = await fetch('/api/rooms', { cache: 'no-store' })
-                if (!res.ok) throw new Error('http')
-                const data = (await res.json()) as { id: string; count: number }[]
-                if (alive) setActiveRooms(data)
-            } catch {
-                // Do not overwrite with fallback while joined; keep last known list
-            }
-        }
-        // Immediate refresh when page opens
-        load()
-        // Gentle polling while joined
-        const t = setInterval(load, 15000)
-        return () => { alive = false; clearInterval(t) }
-    }, [joined])
-
     // Track recent rooms locally for quick-join fallback
     useEffect(() => {
         const id = roomState?.room
@@ -299,13 +279,40 @@ export function App() {
         } catch { }
     }, [roomState?.room])
 
+    // Put the cursor in the code field when the server asks for it
+    useEffect(() => {
+        if (joinError && !joined) codeInputRef.current?.focus()
+    }, [joinError, joined])
+
     const join = useCallback(
         (e: React.FormEvent) => {
             e.preventDefault()
+            setJoinError(null)
             client.join(joinParams)
         },
         [client, joinParams]
     )
+
+    const leave = useCallback(() => {
+        client.disconnect()
+        roomRef.current = null
+        setRoomState(null)
+        setSelectedValue(null)
+        setFlights([])
+        setBubbles({})
+        setReturningCards({})
+        setArrivingCards({})
+        setJoinError(null)
+    }, [client])
+
+    const copyCode = useCallback(() => {
+        const code = roomState?.code
+        if (!code) return
+        navigator.clipboard?.writeText(code).then(() => {
+            setCodeCopied(true)
+            setTimeout(() => setCodeCopied(false), 1500)
+        }).catch(() => { })
+    }, [roomState?.code])
 
     const reveal = useCallback(() => client.reveal(), [client])
     const hide = useCallback(() => client.hide(), [client])
@@ -341,7 +348,7 @@ export function App() {
                         placeholder="Name"
                     />
                     <div aria-label="Choose avatar" role="listbox" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        {['🙂', '😎', '🤖', '🐱', '🐶', '🦊', '🐼', '🐵', '🦄', '🐸', '🐯', '🐹', '🐰', '🐨', '🐷', '🐮', '🐔', '🐙', '🐝', '🦉', '🦋', '🐢'].map((av) => (
+                        {AVATARS.map((av) => (
                             <button
                                 key={av}
                                 type="button"
@@ -354,7 +361,7 @@ export function App() {
                             </button>
                         ))}
                     </div>
-                    {/* Active rooms quick-join */}
+                    {/* Active rooms quick-join (the code is required unless we already know it) */}
                     {!!activeRooms.length && (
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                             {activeRooms.map((r) => (
@@ -363,9 +370,11 @@ export function App() {
                                     type="button"
                                     className="clear"
                                     onClick={() => {
-                                        const params = { ...joinParams, room: r.id }
+                                        const params = { ...joinParams, room: r.id, code: loadCodes()[r.id] || '' }
                                         setJoinParams(params)
-                                        client.join(params)
+                                        setJoinError(null)
+                                        if (params.code) client.join(params)
+                                        else codeInputRef.current?.focus()
                                     }}
                                     title={`${r.count || 0} active`}
                                 >
@@ -381,6 +390,17 @@ export function App() {
                         onChange={(e) => setJoinParams({ ...joinParams, room: e.target.value })}
                         placeholder="Room"
                     />
+                    <input
+                        ref={codeInputRef}
+                        aria-label="Room code"
+                        className="code-input"
+                        value={joinParams.code}
+                        onChange={(e) => setJoinParams({ ...joinParams, code: e.target.value.toUpperCase() })}
+                        placeholder="Room code (empty to create)"
+                        maxLength={12}
+                        autoComplete="off"
+                        spellCheck={false}
+                    />
                     <label>
                         <input
                             type="checkbox"
@@ -393,6 +413,7 @@ export function App() {
                     </label>
                     <button type="submit">Join</button>
                 </form>
+                {joinError && <div className="join-error" role="alert">{joinError}</div>}
             </div>
         )
     }
@@ -428,9 +449,8 @@ export function App() {
                 <div className="table" role="img" aria-label="Poker table" />
                 {/* Seats (voters) around the table on an ellipse */}
                 {voters.map((p, i) => {
-                    const angle = (i / voters.length) * Math.PI * 2
-                    const x = Math.cos(angle) * A_VOTERS
-                    const y = Math.sin(angle) * B_VOTERS
+                    const angle = seatAngle(i, voters.length)
+                    const { x, y } = ellipsePoint(i, voters.length, A_VOTERS, B_VOTERS)
                     return (
                         <div
                             key={p.id}
@@ -440,12 +460,15 @@ export function App() {
                             onMouseLeave={() => setHoveredId((h) => (h === p.id ? null : h))}
                         >
                             <div
-                                className="avatar-bubble"
+                                className={`avatar-bubble${hitIds[p.id] ? ' hit' : ''}`}
                                 title={p.name}
                                 aria-label={`${p.name} ${p.role}`}
                                 onClick={() => client.throwAt(p.id, emojiFromTheme(projTheme))}
                             >
                                 <span>{p.avatar}</span>
+                                {p.isMaster && <span className="master-crown" title="Room master">👑</span>}
+                                {analysis?.maxIds.has(p.id) && <span className="score-badge high" title="Highest estimate">▲</span>}
+                                {analysis?.minIds.has(p.id) && <span className="score-badge low" title="Lowest estimate">▼</span>}
                             </div>
                             {bubbles[p.id] && (
                                 <Bubble
@@ -463,9 +486,8 @@ export function App() {
 
                 {/* Observers outer ring (ellipse) */}
                 {observers.map((p, i) => {
-                    const angle = (i / observers.length) * Math.PI * 2
-                    const x = Math.cos(angle) * A_OBSERVERS
-                    const y = Math.sin(angle) * B_OBSERVERS
+                    const angle = seatAngle(i, observers.length)
+                    const { x, y } = ellipsePoint(i, observers.length, A_OBSERVERS, B_OBSERVERS)
                     return (
                         <div
                             key={p.id}
@@ -474,8 +496,14 @@ export function App() {
                             onMouseEnter={() => setHoveredId(p.id)}
                             onMouseLeave={() => setHoveredId((h) => (h === p.id ? null : h))}
                         >
-                            <div className="avatar-bubble small" title={p.name}>
+                            <div
+                                className={`avatar-bubble small${hitIds[p.id] ? ' hit' : ''}`}
+                                title={p.name}
+                                aria-label={`${p.name} ${p.role}`}
+                                onClick={() => client.throwAt(p.id, emojiFromTheme(projTheme))}
+                            >
                                 <span>{p.avatar}</span>
+                                {p.isMaster && <span className="master-crown" title="Room master">👑</span>}
                             </div>
                             {bubbles[p.id] && (
                                 <Bubble
@@ -497,19 +525,22 @@ export function App() {
                     {voters
                         .filter((v) => v.hasVoted)
                         .map((v, idx, arr) => {
-                            const n = arr.length || 1
-                            const angle = (idx / n) * Math.PI * 2
-                            const r = roomState?.revealed ? 120 : 12
-                            const x = Math.cos(angle) * r
-                            const y = Math.sin(angle) * r
-                            const rot = roomState?.revealed ? 0 : (idx % 8) * 4 - 16
-                            const flip = roomState?.revealed ? ' rotateY(180deg)' : ''
+                            const revealed = !!roomState?.revealed
+                            // Hidden: messy stack in the center. Revealed: on an ellipse, in front of the owner.
+                            const pose = cardPose({
+                                revealed,
+                                stackIndex: idx,
+                                stackCount: arr.length,
+                                voterIndex: voters.findIndex((q) => q.id === v.id),
+                                voterCount: voters.length
+                            })
+                            const flip = revealed ? ' rotateY(180deg)' : ''
                             return (
                                 <div
                                     key={v.id}
                                     className={`pile-card${arrivingCards[v.id] ? ' arriving' : ''}${hoveredId === v.id ? ' highlight' : ''}`}
                                     style={{
-                                        transform: `translate(-50%, -50%) translate(${x}px, ${y}px) rotate(${rot}deg)${flip}`,
+                                        transform: `translate(-50%, -50%) translate(${pose.x}px, ${pose.y}px) rotate(${pose.rot}deg)${flip} scale(${pose.scale})`,
                                         ...(arrivingCards[v.id]
                                             ? {
                                                 ['--from-x']: `${arrivingCards[v.id].fromX}px`,
@@ -532,7 +563,7 @@ export function App() {
                             key={id}
                             className={`pile-card returning${hoveredId === id ? ' highlight' : ''}`}
                             style={{
-                                transform: `translate(-50%, -50%) translate(${info.fromX}px, ${info.fromY}px) rotate(${info.fromRot}deg)${info.flip ? ' rotateY(180deg)' : ''}`,
+                                transform: `translate(-50%, -50%) translate(${info.fromX}px, ${info.fromY}px) rotate(${info.fromRot}deg)${info.flip ? ' rotateY(180deg)' : ''} scale(${info.fromScale})`,
                                 ['--to-x']: `${info.toX}px`,
                                 ['--to-y']: `${info.toY}px`
                             } as unknown as React.CSSProperties}
@@ -547,27 +578,8 @@ export function App() {
 
                 {/* Projectile overlay */}
                 <div className="projectiles">
-                    {projectiles.map((p) => (
-                        <div
-                            key={p.id}
-                            className="projectile emoji"
-                            style={
-                                {
-                                    transform: 'translate(-50%, -50%)',
-                                    ['--x0']: `${p.x0}px`,
-                                    ['--y0']: `${p.y0}px`,
-                                    ['--xm']: `${p.xm}px`,
-                                    ['--ym']: `${p.ym}px`,
-                                    ['--x1']: `${p.x1}px`,
-                                    ['--y1']: `${p.y1}px`,
-                                    ['--theta1']: `${p.theta1}deg`,
-                                    ['--theta2']: `${p.theta2}deg`,
-                                    ['--fallRot']: `${p.fallRot}deg`
-                                } as unknown as React.CSSProperties
-                            }
-                        >
-                            <span className="emoji-glyph" aria-hidden>{p.emoji}</span>
-                        </div>
+                    {flights.map((f) => (
+                        <Projectile key={f.id} flight={f} onImpact={onImpact} onDone={onFlightDone} />
                     ))}
                 </div>
             </section>
@@ -586,27 +598,29 @@ export function App() {
                 ))}
             </div>
 
-            {/* Bubble input */}
+            {/* Bubble input: text area with its buttons at the end */}
             <div className="bubble-input">
-                <textarea
-                    maxLength={150}
-                    value={bubbleText}
-                    onChange={(e) => setBubbleText(e.target.value)}
-                    onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                            e.preventDefault()
-                            const t = bubbleText.trim()
-                            if (!t) return
-                            if (e.shiftKey) client.sendBubble('thought', t)
-                            else client.sendBubble('speech', t)
-                            setBubbleText('')
-                        }
-                    }}
-                    placeholder="Say something (max 150 chars)"
-                    aria-label="Message"
-                />
-                <div className="bubble-actions">
+                <div className="bubble-field">
+                    <textarea
+                        maxLength={150}
+                        value={bubbleText}
+                        onChange={(e) => setBubbleText(e.target.value)}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                                e.preventDefault()
+                                const t = bubbleText.trim()
+                                if (!t) return
+                                if (e.shiftKey) client.sendBubble('thought', t)
+                                else client.sendBubble('speech', t)
+                                setBubbleText('')
+                            }
+                        }}
+                        placeholder="Say something (Enter: speak, Shift+Enter: think)"
+                        aria-label="Message"
+                    />
                     <span className="char-count">{150 - bubbleText.length}</span>
+                </div>
+                <div className="bubble-actions">
                     <button
                         className="clear"
                         onClick={() => { const t = bubbleText.trim(); if (t) { client.sendBubble('speech', t); setBubbleText('') } }}
@@ -626,23 +640,36 @@ export function App() {
 
             <aside className="footer" aria-live="polite">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                    <span className="room-info">
+                        Room <strong>{roomState?.room}</strong>
+                        {isMaster && roomState?.code && (
+                            <button
+                                type="button"
+                                className="code-chip"
+                                onClick={copyCode}
+                                title="Share this code so teammates can join (click to copy)"
+                            >
+                                Code: <strong>{roomState.code}</strong> {codeCopied ? '✓ copied' : '⧉'}
+                            </button>
+                        )}
+                        <button type="button" className="clear small" onClick={leave}>Leave</button>
+                    </span>
                     <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        Room
-                        <select
-                            className="footer-select"
-                            value={roomState?.room || ''}
-                            onChange={(e) => {
-                                const nextRoom = e.target.value
-                                const params = { ...joinParams, room: nextRoom }
-                                setJoinParams(params)
-                                client.disconnect()
-                                client.join(params)
-                            }}
-                        >
-                            {[roomState?.room, ...activeRooms.map((r) => r.id)].filter(Boolean).filter((v, i, a) => a.indexOf(v!) === i).map((id) => (
-                                <option key={id} value={id!}>{id}</option>
-                            ))}
-                        </select>
+                        Deck
+                        {isMaster ? (
+                            <select
+                                className="footer-select"
+                                value={roomState?.deck.id}
+                                onChange={(e) => client.setDeck(e.target.value)}
+                                title="Changing the deck clears the current votes"
+                            >
+                                {roomState?.decks.map((d) => (
+                                    <option key={d.id} value={d.id}>{d.name}</option>
+                                ))}
+                            </select>
+                        ) : (
+                            <strong title="Only the room master can change the deck">{roomState?.deck.name}</strong>
+                        )}
                     </label>
                     <span>
                         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, justifyContent: 'space-between' }}>
@@ -656,13 +683,13 @@ export function App() {
                                     client.setAvatar(av)
                                 }}
                             >
-                                {['🙂', '😎', '🤖', '🐱', '🐶', '🦊', '🐼', '🐵', '🦄', '🐸', '🐯', '🐹', '🐰', '🐨', '🐷', '🐮', '🐔', '🐙', '🐝', '🦉', '🦋', '🐢'].map((av) => (
+                                {AVATARS.map((av) => (
                                     <option key={av} value={av}>{av}</option>
                                 ))}
                             </select>
                         </label>
                         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                            <input type="checkbox" onChange={(e) => setRole(e.target.checked ? 'observer' : 'voter')} />
+                            <input type="checkbox" checked={self?.role === 'observer'} onChange={(e) => setRole(e.target.checked ? 'observer' : 'voter')} />
                             Observer
                         </label>
                     </span>

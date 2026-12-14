@@ -1,9 +1,10 @@
 import { WebSocketServer, WebSocket } from 'ws'
-import { randomUUID } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import http from 'node:http'
 import path from 'node:path'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { DECKS, DEFAULT_DECK_ID, findDeck } from './decks'
 
 type Role = 'voter' | 'observer'
 type Avatar = string // emoji or id
@@ -19,6 +20,9 @@ type Client = {
 
 type Room = {
     id: string
+    code: string
+    masterId: string
+    deckId: string
     clients: Map<string, Client>
     votes: Map<string, string>
     revealed: boolean
@@ -26,13 +30,14 @@ type Room = {
 }
 
 type ClientMessage =
-    | { type: 'join'; room: string; name: string; role: Role; avatar?: Avatar }
+    | { type: 'join'; room: string; name: string; role: Role; avatar?: Avatar; code?: string }
     | { type: 'vote'; value: string }
     | { type: 'withdraw' }
     | { type: 'bubble'; kind: 'speech' | 'thought'; text: string }
     | { type: 'set-role'; role: Role }
     | { type: 'set-avatar'; avatar: Avatar }
     | { type: 'set-auto-reveal'; value: boolean }
+    | { type: 'set-deck'; deckId: string }
     | { type: 'reveal' }
     | { type: 'hide' }
     | { type: 'clear-all' }
@@ -45,6 +50,7 @@ type ServerParticipant = {
     role: Role
     avatar: Avatar
     hasVoted: boolean
+    isMaster: boolean
     value?: string | null
 }
 
@@ -56,23 +62,45 @@ type ServerMessage =
         participants: ServerParticipant[]
         revealed: boolean
         autoReveal: boolean
+        deck: { id: string; name: string; values: string[] }
+        decks: { id: string; name: string }[]
+        code?: string // only sent to the room master
     }
-    | { type: 'error'; message: string }
-    | { type: 'click-user'; targetId: string; emoji: string }
+    | { type: 'error'; code?: 'code-required' | 'bad-code'; message: string }
+    | { type: 'click-user'; senderId: string; targetId: string; emoji: string }
     | { type: 'bubble'; senderId: string; kind: 'speech' | 'thought'; text: string }
 
 const rooms = new Map<string, Room>()
 
-function getOrCreateRoom(id: string): Room {
-    let room = rooms.get(id)
-    if (!room) {
-        room = { id, clients: new Map(), votes: new Map(), revealed: false, autoReveal: false }
-        rooms.set(id, room)
+// Unambiguous alphabet (no 0/O, 1/I/L)
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
+function generateCode(): string {
+    let code = ''
+    for (let i = 0; i < 6; i++) code += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]
+    return code
+}
+
+function normalizeCode(code: unknown): string {
+    return String(code ?? '').trim().toUpperCase().replace(/[\s-]/g, '')
+}
+
+function createRoom(id: string, masterId: string): Room {
+    const room: Room = {
+        id,
+        code: generateCode(),
+        masterId,
+        deckId: DEFAULT_DECK_ID,
+        clients: new Map(),
+        votes: new Map(),
+        revealed: false,
+        autoReveal: false
     }
+    rooms.set(id, room)
     return room
 }
 
 function broadcast(room: Room) {
+    const deck = findDeck(room.deckId) ?? DECKS[0]
     for (const c of room.clients.values()) {
         const msg: ServerMessage = {
             type: 'state',
@@ -84,10 +112,14 @@ function broadcast(room: Room) {
                 role: p.role,
                 avatar: p.avatar,
                 hasVoted: room.votes.has(p.id),
+                isMaster: p.id === room.masterId,
                 value: room.revealed ? room.votes.get(p.id) ?? null : null
             })),
             revealed: room.revealed,
-            autoReveal: room.autoReveal
+            autoReveal: room.autoReveal,
+            deck,
+            decks: DECKS.map((d) => ({ id: d.id, name: d.name })),
+            ...(c.id === room.masterId ? { code: room.code } : {})
         }
         safeSend(c.socket, msg)
     }
@@ -111,6 +143,8 @@ function handleMessage(room: Room, client: Client, raw: string) {
     switch (msg.type) {
         case 'vote': {
             if (client.role !== 'voter') return
+            const deck = findDeck(room.deckId) ?? DECKS[0]
+            if (!deck.values.includes(String(msg.value))) return
             room.votes.set(client.id, String(msg.value))
             maybeAutoReveal(room)
             broadcast(room)
@@ -142,6 +176,18 @@ function handleMessage(room: Room, client: Client, raw: string) {
             broadcast(room)
             break
         }
+        case 'set-deck': {
+            // Only the room master can change the card deck
+            if (client.id !== room.masterId) return
+            const deck = findDeck(msg.deckId)
+            if (!deck || deck.id === room.deckId) return
+            room.deckId = deck.id
+            // Previous votes are meaningless with another deck
+            room.votes.clear()
+            room.revealed = false
+            broadcast(room)
+            break
+        }
         case 'reveal': {
             room.revealed = true
             broadcast(room)
@@ -168,7 +214,12 @@ function handleMessage(room: Room, client: Client, raw: string) {
         case 'click-user': {
             // Broadcast the targetId; rendering is client-local
             for (const c of room.clients.values()) {
-                safeSend(c.socket, { type: 'click-user', targetId: msg.targetId, emoji: String(msg.emoji || '') })
+                safeSend(c.socket, {
+                    type: 'click-user',
+                    senderId: client.id,
+                    targetId: String(msg.targetId || ''),
+                    emoji: String(msg.emoji || '').slice(0, 16)
+                })
             }
             break
         }
@@ -266,8 +317,24 @@ wss.on('connection', (socket: any) => {
             socket.close()
             return
         }
-        const room = getOrCreateRoom(first.room)
+        const roomId = String(first.room || 'demo').trim().slice(0, 40) || 'demo'
         const id = randomUUID()
+        const existing = rooms.get(roomId)
+        if (existing) {
+            const given = normalizeCode(first.code)
+            if (!given) {
+                safeSend(socket, { type: 'error', code: 'code-required', message: 'This room is protected: enter the room code.' })
+                socket.close()
+                return
+            }
+            if (given !== existing.code) {
+                safeSend(socket, { type: 'error', code: 'bad-code', message: 'Wrong room code.' })
+                socket.close()
+                return
+            }
+        }
+        // The creator of a new room becomes its master and receives the room code
+        const room = existing ?? createRoom(roomId, id)
         client = {
             id,
             name: first.name?.slice(0, 40) || 'Guest',
@@ -284,6 +351,11 @@ wss.on('connection', (socket: any) => {
         socket.on('close', () => {
             room.clients.delete(id)
             room.votes.delete(id)
+            if (room.masterId === id) {
+                // Hand the master role (and the code) to the longest-present participant
+                const next = room.clients.keys().next().value
+                if (next) room.masterId = next
+            }
             maybeAutoReveal(room)
             broadcast(room)
             if (room.clients.size === 0) rooms.delete(room.id)

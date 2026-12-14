@@ -4,6 +4,13 @@ A lightweight Planning Poker card chooser built with Vite + React + TypeScript. 
 
 Now includes a lightweight WebSocket server for multi-user, multi-room sessions with roles (voter/observer).
 
+## Features
+
+- **Room code**: the person who creates a room is its master and gets a 6-character code to share (footer, click to copy). Everybody else must enter it to join an existing room. The master role (and code) passes to the next participant if the master leaves.
+- **Card decks**: the master picks the deck (Scrum, Fibonacci, T-shirt, Powers of 2, Linear). Changing it clears the current votes. Decks are defined in `server/decks.ts`.
+- **Reveal**: cards are laid out on an ellipse in front of their owner (and shrink when the room is crowded). The highest/lowest estimates get a ▲/▼ badge, and a consensus triggers confetti.
+- **Projectiles**: click an avatar (voter or observer) to throw an emoji at it from your own seat.
+
 ## Scripts
 
 - `dev`: Start the Vite dev server
